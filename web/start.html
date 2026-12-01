@@ -325,95 +325,40 @@
         <section class="container">
             <div class="pitch-three">
                 <article class="pitch-card">
-                    <p class="num">01 — One file</p>
-                    <h2>That's the whole backend.</h2>
-                    <p>Point Shape at MySQL, PostgreSQL, SQLite, or SQL Server. The framework auto-generates JSON, OData, REST, OpenAPI, MCP, and LLM-tool definitions from your schema. No entity classes. No controllers. No DTO layer.</p>
+                    <p class="num">01 — You describe the data</p>
+                    <h2>The API builds itself.</h2>
+                    <p>Point Shape at your database (MySQL, PostgreSQL, SQLite or SQL Server). It creates the API for reading, writing and searching your data, plus its documentation. No controllers to write. With no database set up, it creates a small one for you.</p>
                     <pre><code>&lt;?php
 require __DIR__ . '/../vendor/autoload.php';
 Shape\ShapeApp::quickStart(__DIR__ . '/../.env')-&gt;serve();</code></pre>
                 </article>
 
                 <article class="pitch-card">
-                    <p class="num">02 — One AGENTS.md</p>
-                    <h2>Your AI's onboarding doc.</h2>
-                    <p>~5k tokens of framework conventions. Drop into Claude / ChatGPT / Cursor / Codex once — the AI's defaults are now Shape-shaped. Errors are self-documenting (<code>expected</code> / <code>example</code> / <code>hint</code>); the manifest is one fetch away.</p>
+                    <p class="num">02 — Your AI knows the rules</p>
+                    <h2>One file explains Shape to it.</h2>
+                    <p>Give <code>AGENTS.md</code> to Claude, ChatGPT, Cursor or Codex. It covers how Shape works, so the AI does not have to guess. When a request is wrong, the error message says how to fix it.</p>
                     <pre><code>curl https://raw.githubusercontent.com/\
 martiman/shape/main/php/AGENTS.md \
   | pbcopy
-# Paste into your AI of choice.</code></pre>
+# Paste into your AI tool.</code></pre>
                 </article>
 
                 <article class="pitch-card">
-                    <p class="num">03 — Production by default</p>
-                    <h2>Not behind a paywall.</h2>
-                    <p>JWT + OIDC (Entra/Auth0/Okta), audit log, soft-delete, audit columns, SQL-bounded pagination, ETag/Cache-Control, MCP server, OpenAPI, multi-tenancy and row scopes, private attachments, PDF documents and e-mail notifications — each detected by convention or shipped in the box.</p>
-                    <pre><code># What you don't have to write:
-- routes        - audit log
-- auth          - soft-delete
-- DTOs          - pagination
-- MCP server    - cache headers</code></pre>
+                    <p class="num">03 — Safety is already there</p>
+                    <h2>The usual parts are built in.</h2>
+                    <p>Logins and roles, a history of who changed what, deleted rows you can restore, separation between customers, file attachments, PDF documents and e-mail notifications. You switch them on with settings instead of writing code.</p>
                 </article>
             </div>
         </section>
 
-        <section class="pitch-stacks">
-            <div class="container">
-                <h2>Not just PHP: a .NET port shares the same spec.</h2>
-                <p class="sub">The PHP and .NET implementations use the same conventions and manifest format, and both target MySQL, PostgreSQL, SQLite and SQL Server.</p>
-                <div class="stack-row">
-                    <article class="stack shipped">
-                        <span class="name">PHP 8.2+</span>
-                        <span class="status">Reference · Shipping</span>
-                    </article>
-                    <article class="stack shipped">
-                        <span class="name">.NET</span>
-                        <span class="status">Shipping</span>
-                    </article>
-                    <article class="stack roadmap">
-                        <span class="name">TypeScript</span>
-                        <span class="status">Roadmap</span>
-                    </article>
-                    <article class="stack roadmap">
-                        <span class="name">Python</span>
-                        <span class="status">Roadmap</span>
-                    </article>
-                    <article class="stack roadmap">
-                        <span class="name">Go</span>
-                        <span class="status">Roadmap</span>
-                    </article>
-                </div>
-
-                <div class="switch-block">
-                    <h3>Switch your stack without rewriting your app.</h3>
-                    <p class="sub">PHP and .NET share the substrate, not just the brand. The same <code>config/shape.json</code> runs on either runtime. The same database schema, manifest, OpenAPI, MCP tools, and JWT tokens come out the other end. Switching is a deployment change, not a rewrite.</p>
-                    <table class="switch-table">
-                        <thead>
-                            <tr><th>What stays the same</th><th>Why it just works</th></tr>
-                        </thead>
-                        <tbody>
-                            <tr><td>Database schema + auto-detect conventions</td><td>Both runtimes read <code>deleted_at</code>, <code>audit_log</code>, <code>users_lookup_column</code> the same way across MySQL, PostgreSQL, SQLite, and SQL Server</td></tr>
-                            <tr><td><code>config/shape.json</code> (masks, access, DSN, OIDC presets)</td><td>Verbatim — no translation step</td></tr>
-                            <tr><td><code>?manifest</code> and <code>?openapi</code> JSON</td><td>Byte-compatible; AI agents and SDK generators don't notice</td></tr>
-                            <tr><td><code>?mcp</code> server + tool definitions</td><td>Same JSON-RPC protocol; Claude Desktop config unchanged</td></tr>
-                            <tr><td>JWT tokens</td><td>Same signing; sessions survive the switch</td></tr>
-                            <tr><td>REST / OData / generic-mask URLs</td><td>Same paths; frontend code unchanged</td></tr>
-                        </tbody>
-                    </table>
-                    <ol class="switch-steps">
-                        <li>Install the new runtime alongside the old.</li>
-                        <li>Point it at the same <code>config/shape.json</code> and database.</li>
-                        <li>Diff <code>?manifest</code> — confirm parity.</li>
-                        <li>Switch traffic at DNS or load balancer. Reverse to roll back.</li>
-                    </ol>
-                    <p class="switch-cta"><a href="migration.html">Read the full migration guide →</a></p>
-                </div>
-            </div>
+        <section class="container">
+            <p style="margin:2rem 0 0.5rem;">Shape comes in two versions, PHP and .NET, that follow the same specification. See the <a href="migration.html">migration guide</a> for how they relate.</p>
         </section>
 
 
         <footer class="pitch-foot">
             <div class="container">
-                <p>Read the <a href="https://github.com/martiman/shape/blob/main/php/START-HERE.md" target="_blank" rel="noopener">90-second start</a> · Browse the <a href="index.html">full architecture page</a> · See the <a href="migration.html">PHP ↔ .NET migration guide</a> · <a href="https://github.com/martiman/shape/blob/main/STATUS.md" target="_blank" rel="noopener">Roadmap</a></p>
+                <p><a href="https://github.com/martiman/shape/blob/main/php/START-HERE.md" target="_blank" rel="noopener">Quick start</a> · <a href="index.html">Features and endpoints</a> · <a href="migration.html">PHP and .NET</a> · <a href="https://github.com/martiman/shape/blob/main/STATUS.md" target="_blank" rel="noopener">Status</a></p>
             </div>
         </footer>
     </main>
