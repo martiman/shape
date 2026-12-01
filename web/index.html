@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Shape — backend vyřešený za vás</title>
-    <meta name="description" content="Shape za vás vyřeší backend, aniž by ho AI musela vymýšlet. Ukážete, jak vypadají vaše data, a API, přihlášení i oprávnění už jsou hotové. (Shape handles the backend for you: API, logins and permissions from your data.)">
+    <title>Shape — the backend your AI doesn't have to invent</title>
+    <meta name="description" content="Shape handles the backend for you: show it what your data looks like, and the API, logins and permissions are already there.">
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -12,29 +12,15 @@
     <div class="glow glow-a" aria-hidden="true"></div>
     <div class="glow glow-b" aria-hidden="true"></div>
 
-    <aside class="top-banner" role="region" aria-label="AI agent quick start">
-        <div class="container">
-            <p>
-                <strong>New here?</strong>
-                Read the <a href="start.html">90-second pitch</a>, or drop <a href="https://github.com/martiman/shape/blob/main/php/AGENTS.md" target="_blank" rel="noopener"><code>AGENTS.md</code></a> into Claude / ChatGPT / Cursor / Codex — Shape's conventions become your AI's default in one paste.
-            </p>
-            <a class="top-banner-cta" href="start.html">
-                90-second pitch
-                <span aria-hidden="true">→</span>
-            </a>
-        </div>
-    </aside>
-
     <header class="topbar">
         <div class="container">
-            <a class="brand" href="#top">ShapeRuntime</a>
+            <a class="brand" href="#top">Shape</a>
             <nav aria-label="Main navigation">
                 <ul class="nav-menu">
-                    <li><a href="#polyglot">PHP &amp; .NET</a></li>
-                    <li><a href="#shape">Shape</a></li>
-                    <li><a href="#features">Features</a></li>
-                    <li><a href="#mcp">MCP</a></li>
-                    <li><a href="#endpoints">Endpoints</a></li>
+                    <li><a href="#how">How it works</a></li>
+                    <li><a href="#features">What's included</a></li>
+                    <li><a href="#ai-tools">AI tools</a></li>
+                    <li><a href="#reference">Technical reference</a></li>
                 </ul>
             </nav>
         </div>
@@ -43,34 +29,82 @@
     <main id="top">
     <section class="hero">
         <div class="container">
-            <p class="kicker">Schema-driven backend framework</p>
-            <h1 lang="cs">Shape za vás vyřeší backend, aniž by ho AI musela vymýšlet.</h1>
-            <p class="subtitle" lang="cs">A vy nemusíte kontrolovat, jestli to AI udělala dobře. Ukážete, jak vypadají vaše data, a API, přihlášení i oprávnění už jsou hotové.</p>
-            <p class="subtitle" lang="en"><em>Shape handles the backend for you: your AI doesn't have to invent it, and you don't have to check whether it got it right. Show it what your data looks like, and the API, logins and permissions are already there.</em></p>
-            <p class="subtitle">Point Shape at MySQL, PostgreSQL, SQLite or SQL Server and get a secure JSON, OData, OpenAPI and MCP backend, with auth, audit log and multi-tenancy built in. ShapeRuntime, the manual layer underneath, stays available when you need hand-written masks and commands.</p>
+            <h1>Shape handles the backend for you, so your AI doesn't have to invent it.</h1>
+            <p class="subtitle">You don't have to check whether it got it right. Show it what your data looks like, and the API, logins and permissions are already there.</p>
             <div class="cta-row">
-                <a href="https://github.com/martiman/shape/blob/main/php/AGENTS.md" target="_blank" rel="noopener" class="btn btn-ai">Get <code>AGENTS.md</code> for your AI →</a>
-                <a href="#shape" class="btn btn-shape">See how Shape fits</a>
+                <a href="https://github.com/martiman/shape/blob/main/php/AGENTS.md" target="_blank" rel="noopener" class="btn btn-ai">Give <code>AGENTS.md</code> to your AI &rarr;</a>
+                <a href="#how" class="btn btn-shape">See how it works</a>
             </div>
-            <ul class="hero-metrics">
-                <li><span>For AI tools</span><strong><code>AGENTS.md</code> + <code>llms.txt</code></strong></li>
-                <li><span>Authorization</span><strong>Mask + Role checks</strong></li>
-                <li><span>Endpoints</span><strong>REST · OData · MCP · OpenAPI</strong></li>
-            </ul>
         </div>
     </section>
 
-
-    <section id="polyglot" class="panel">
+    <section id="how" class="panel">
         <div class="container">
             <div class="section-head">
-                <p class="kicker">PHP &amp; .NET</p>
-                <h2>Two implementations, one spec.</h2>
-                <p class="subtitle">The PHP and .NET versions read the same config and expose the same manifest, OpenAPI and MCP tools. See the <a href="migration.html">migration guide</a> for what carries over and what does not.</p>
+                <p class="kicker">How it works</p>
+                <h2>Three steps.</h2>
+            </div>
+            <div class="mode-grid">
+                <article class="mode-card">
+                    <span class="mode-badge">1</span>
+                    <h3>Describe your data</h3>
+                    <p class="mode-summary">Point Shape at your database. If you don't have one yet, it creates a small one for you.</p>
+                </article>
+                <article class="mode-card">
+                    <span class="mode-badge">2</span>
+                    <h3>Shape builds the rest</h3>
+                    <p class="mode-summary">It creates the API, the login, the permissions and the documentation. You change settings instead of writing code.</p>
+                </article>
+                <article class="mode-card">
+                    <span class="mode-badge">3</span>
+                    <h3>Give your AI the rules</h3>
+                    <p class="mode-summary">Hand <code>AGENTS.md</code> to Claude, ChatGPT, Cursor or Codex. It explains how Shape works, so the AI doesn't have to guess.</p>
+                </article>
             </div>
         </div>
     </section>
 
+    <section id="features" class="panel">
+        <div class="container">
+            <div class="section-head">
+                <p class="kicker">What's included</p>
+                <h2>The usual parts are already there.</h2>
+                <p class="subtitle">Available for PHP and .NET. See <a href="https://github.com/martiman/shape/blob/main/STATUS.md">STATUS.md</a> for what is built and what is still planned.</p>
+            </div>
+            <table class="api-table">
+                <thead>
+                    <tr><th>You get</th><th>In plain words</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td>An API for your data</td><td>Read, search, sort and page through your data, and change it, for MySQL, PostgreSQL, SQLite or SQL Server.</td></tr>
+                    <tr><td>Logins</td><td>Users with passwords, session handling, sign-in with Microsoft, Google, Okta and similar, and a way for people to change their own password.</td></tr>
+                    <tr><td>Permissions</td><td>Roles decide who can read or change what.</td></tr>
+                    <tr><td>Separate customers</td><td>Optionally keep each customer's data apart, or limit people to their own department or their own rows.</td></tr>
+                    <tr><td>A history of changes</td><td>Records who changed what, and optionally the old and new values.</td></tr>
+                    <tr><td>Recoverable deletes</td><td>Deleted rows are hidden, not lost.</td></tr>
+                    <tr><td>File attachments</td><td>Private files attached to a record, available only to people who may see that record.</td></tr>
+                    <tr><td>PDF documents</td><td>Generate a PDF from your data, with no extra software.</td></tr>
+                    <tr><td>E-mail notifications</td><td>Send e-mails based on your data, on a schedule or right after a change.</td></tr>
+                    <tr><td>Helpful errors</td><td>When a request is wrong, the message says how to fix it.</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section id="ai-tools" class="panel">
+        <div class="container">
+            <div class="section-head">
+                <p class="kicker">AI tools</p>
+                <h2>Connect it to your AI tools.</h2>
+                <p class="subtitle">Shape includes an MCP server, so tools such as Claude Desktop and Cursor can work with your data directly, under the same logins and permissions. Setup is in <a href="https://github.com/martiman/shape/blob/main/docs/shape/MCP.md"><code>docs/shape/MCP.md</code></a>.</p>
+            </div>
+        </div>
+    </section>
+
+    <section id="reference" class="panel">
+        <div class="container">
+            <details>
+                <summary><strong>Technical reference</strong> &mdash; ways to build, drivers, endpoints and operations</summary>
     <section class="panel stack-panel">
         <div class="container">
             <div class="section-head stack-head">
@@ -396,34 +430,6 @@ users.password_hash, *_secret, *_token
         </div>
     </section>
 
-    <section id="features" class="panel">
-        <div class="container">
-            <div class="section-head">
-                <p class="kicker">What's included</p>
-                <h2>Built-in features, PHP and .NET.</h2>
-                <p class="subtitle">Everything below is configured, not coded, and is implemented in both runtimes. See <a href="https://github.com/martiman/shape/blob/main/STATUS.md">STATUS.md</a> for the full matrix and what is still planned.</p>
-            </div>
-            <table class="api-table">
-                <thead>
-                    <tr><th>Area</th><th>What it does</th></tr>
-                </thead>
-                <tbody>
-                    <tr><td>Auto-CRUD</td><td>Generated from the live schema (MySQL, PostgreSQL, SQLite, SQL Server). OData-style GET with <code>$filter</code>, <code>$orderby</code>, <code>$top</code>, <code>$skip</code>, <code>$select</code>, <code>$count</code>. In PHP the <code>$filter</code> is compiled to SQL and applied before paging and <code>$count</code>.</td></tr>
-                    <tr><td>Auth</td><td>Local users with JWT and refresh-token rotation, OIDC (Entra, Auth0, Okta, Google, Cognito), token exchange for existing user stores, and self-service <code>auth.change-password</code>. <code>login_format</code> can allow non-email login names.</td></tr>
-                    <tr><td>Multi-tenancy and row scopes</td><td>A tenant predicate is added to every read and stamped or checked on every write. Row scopes apply the same mechanism to other dimensions (department, branch, cost centre), including a <code>self</code> scope where the caller sees only their own rows.</td></tr>
-                    <tr><td>Audit</td><td>An <code>audit_log</code> table is detected by convention. Opt-in <code>audit_diff</code> also records old and new values, with sensitive columns redacted.</td></tr>
-                    <tr><td>Private attachments</td><td>Uploads are stored outside the webroot and bound to a row. Access goes through Shape, so roles, scopes, tenancy and the audit log apply. Files are served only through <code>/files/&lt;name&gt;/&lt;id&gt;</code>.</td></tr>
-                    <tr><td>PDF documents</td><td>Declarative layouts filled from masks, run in the caller's context. <code>GET /pdf/&lt;name&gt;</code> renders a PDF with no external tool or HTML engine, and <code>POST</code> can archive it as a private attachment. Czech and Latin diacritics are supported.</td></tr>
-                    <tr><td>E-mail notifications</td><td>A rule runs a mask and mails its rows through an outbox with de-duplication and retries (built-in SMTP, PHP <code>mail()</code> or a log transport). Run from cron, or use an <code>on</code> trigger for instant mail after a committed mutation.</td></tr>
-                    <tr><td>Errors</td><td>Actionable errors with <code>expected</code>, <code>example</code> and <code>hint</code>. Unique, foreign-key and not-null violations return <code>409 CONSTRAINT_VIOLATION</code> with a detail code.</td></tr>
-                    <tr><td>API description</td><td>Manifest, OpenAPI and a built-in MCP server, all derived from the current schema and config.</td></tr>
-                </tbody>
-            </table>
-        </div>
-    </section>
-
-
-
     <section id="mcp" class="panel mcp-panel">
         <div class="container">
             <div class="section-head">
@@ -503,8 +509,6 @@ users.password_hash, *_secret, *_token
             </div>
         </div>
     </section>
-
-
 
     <section id="endpoints" class="panel">
         <div class="container">
@@ -680,12 +684,20 @@ users.password_hash, *_secret, *_token
             </div>
         </div>
     </section>
+
+            </details>
+            <p style="margin-top:1rem;">PHP and .NET versions follow the same specification. See the <a href="migration.html">migration guide</a>.</p>
+        </div>
+    </section>
     </main>
 
     <footer class="footer">
         <div class="container">
-            <p>Shape &mdash; ShapeRuntime and Shape frameworks.</p>
+            <p>Shape</p>
         </div>
     </footer>
+    <script>
+    if (location.hash === '#reference') { var d = document.querySelector('#reference details'); if (d) d.open = true; }
+    </script>
 </body>
 </html>
