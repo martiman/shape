@@ -1,5 +1,9 @@
 # Shape
 
+> **Shape za vás vyřeší backend, aniž by ho AI musela vymýšlet, a vy nemusíte kontrolovat, jestli to AI udělala dobře.** Ukážete, jak vypadají vaše data, a API, přihlášení i oprávnění už jsou hotové.
+>
+> *Shape handles the backend for you: your AI doesn't have to invent it, and you don't have to check whether it got it right. Show it what your data looks like, and the API, logins and permissions are already there.*
+
 Shape is a database-first API framework. This is a **polyglot monorepo** — the same
 framework, implemented in two languages, sharing one specification and one website.
 
