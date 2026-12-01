@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Shape — switch your stack between PHP and .NET without a rewrite, with SQL Server support</title>
-    <meta name="description" content="The same config/shape.json runs on either runtime. The same database, manifest, OpenAPI, MCP tools, and JWT tokens come out the other end. Switching from PHP to .NET (or back) is a deployment change, not a rewrite, and both runtimes support MySQL, PostgreSQL, SQLite, and SQL Server.">
+    <title>Shape — moving between PHP and .NET</title>
+    <meta name="description" content="The same config/shape.json runs on either runtime. The same database, manifest, OpenAPI, MCP tools, and JWT tokens come out the other end. Moving between PHP and .NET means redeploying, and rewriting only your hooks and commands. Both runtimes target MySQL, PostgreSQL, SQLite and SQL Server (SQL Server is not yet verified against a live server).">
     <link rel="stylesheet" href="styles.css">
     <style>
         body.migration-page { background: var(--bg); }
@@ -229,14 +229,14 @@
     <section class="mig-hero">
         <div class="container">
             <h1>Switch your stack between PHP and .NET <em style="font-style: normal; color: var(--cyan);">without rewriting your app.</em></h1>
-            <p class="lead">PHP and .NET share the substrate, not just the brand. The same <code>config/shape.json</code> runs on either runtime. The same database schema, manifest, OpenAPI, MCP tools, and JWT tokens come out the other end across MySQL, PostgreSQL, SQLite, and SQL Server. Switching is a <strong>deployment change</strong>, not a rewrite.</p>
+            <p class="lead">The PHP and .NET versions share one spec. The same <code>config/shape.json</code> runs on either runtime and produces the same manifest, OpenAPI and MCP tools, and accepts the same JWT tokens. Moving between them means <strong>redeploying</strong>; only hooks and commands written in PHP or C# need porting.</p>
         </div>
     </section>
 
     <section class="mig-section">
         <div class="container">
             <h2>What stays the same when you switch</h2>
-            <p class="sub">Eight surfaces are byte-compatible across the two runtimes.</p>
+            <p class="sub">These surfaces are designed to match across the two runtimes.</p>
             <table>
                 <thead>
                     <tr><th>Surface</th><th>Why it just works</th></tr>
@@ -245,7 +245,7 @@
                     <tr><td>Database schema + auto-detect conventions</td><td>Both runtimes read <code>deleted_at</code>, <code>audit_log</code>, <code>users_lookup_column</code>, <code>created_at/by</code>, <code>updated_at/by</code> the same way across MySQL, PostgreSQL, SQLite, and SQL Server. Schema is the contract.</td></tr>
                     <tr><td><code>config/shape.json</code> (masks, access map, DSN, OIDC presets, file uploads, auth)</td><td>Verbatim — no translation step. The .NET <code>ShapeApp.FromDatabase</code> reads the same JSON the PHP <code>ShapeApp::fromDatabase</code> reads.</td></tr>
                     <tr><td>External <code>.sql</code> mask files</td><td>Referenced via <code>"sqlFile": "queries/topAuthors.sql"</code> in either runtime. <code>:param</code> placeholders are normalized identically.</td></tr>
-                    <tr><td><code>?manifest</code> JSON output</td><td>Byte-compatible. AI agents trained against one work against the other unchanged. Entity list, mask params, default limits, audit columns, soft-delete flags — all identical shape.</td></tr>
+                    <tr><td><code>?manifest</code> JSON output</td><td>Same format. A client or AI agent written against one works against the other. Entity list, mask params, default limits, audit columns and soft-delete flags use the same shape.</td></tr>
                     <tr><td><code>?openapi</code> spec output</td><td>Same paths, same tags, same <code>x-tagGroups</code>, same examples. SDK generators (<code>openapi-generator</code>) produce equivalent clients.</td></tr>
                     <tr><td><code>?mcp</code> server + stdio</td><td>Same JSON-RPC protocol, same tool definitions, same resource URIs (<code>shape://manifest</code>, <code>shape://README.md</code>). Claude Desktop / Cursor / Cline configs unchanged.</td></tr>
                     <tr><td>JWT tokens (HS256 + OIDC RS256)</td><td>Same signing, same OIDC presets (entra/auth0/okta/google/cognito). Sessions survive the runtime switch if you keep the secret. OIDC tokens come from the IdP regardless.</td></tr>
@@ -258,7 +258,7 @@
     <section class="mig-section">
         <div class="container">
             <h2>Migration in four steps</h2>
-            <p class="sub">A straightforward deployment exercise — no data migration, no code rewrite, and no database-dialect rewrite when you move across the supported engines.</p>
+            <p class="sub">A deployment exercise: no data migration, and no change to the database or config.</p>
             <ol class="mig-steps">
                 <li>
                     <strong>Install the new runtime</strong>
@@ -270,7 +270,7 @@
                 </li>
                 <li>
                     <strong>Diff the surfaces</strong>
-                    <code>curl -s OLD/api.php?manifest | jq -S</code> versus the new runtime's. Same for <code>?openapi</code> and a sample <code>?op=query</code>. Should be byte-equivalent except for the runtime-identity field. Frontend smoke-test passes unchanged.
+                    <code>curl -s OLD/api.php?manifest | jq -S</code> versus the new runtime's. Same for <code>?openapi</code> and a sample <code>?op=query</code>. They should match apart from fields that identify the runtime. Then smoke-test your frontend.
                 </li>
                 <li>
                     <strong>Switch traffic</strong>
@@ -348,11 +348,11 @@ await ShapeApp.Run("config/shape.json", args);
             <div class="mig-faq">
                 <div class="mig-faq-item">
                     <h3>What about hooks and commands written in PHP / C#?</h3>
-                    <p>Hooks and custom commands are language-specific. They're the small fraction of code that's actually <em>your</em> business logic — and they need to be ported. The framework primitives around them (mask config, audit log, validators, FK navigation) don't change. In practice this is &lt;10% of a typical app's code, and it's the part you'd want to revisit anyway when changing language.</p>
+                    <p>Hooks and custom commands are language-specific. They're the small fraction of code that's actually <em>your</em> business logic — and they need to be ported. The framework primitives around them (mask config, audit log, validators, FK navigation) don't change. The rest of the app is configuration.</p>
                 </div>
                 <div class="mig-faq-item">
-                    <h3>Are the manifests really byte-identical?</h3>
-                    <p>For the schema-derived portion, yes. Tags, entity definitions, mask params, audit columns, soft-delete flags, default limits, file uploads — all produced by the same conventions reading the same schema, so the JSON output is identical modulo whitespace. Free-text fields (e.g. server identity) differ. Tested by diffing the manifest output of the same database via PHP and .NET runtimes.</p>
+                    <h3>Are the manifests identical?</h3>
+                    <p>For the schema-derived portion, yes. Tags, entity definitions, mask params, audit columns, soft-delete flags, default limits, file uploads — all produced by the same conventions reading the same schema, so the JSON output should match apart from whitespace. Free-text fields such as server identity differ. Diff the two outputs yourself for your own schema before switching.</p>
                 </div>
                 <div class="mig-faq-item">
                     <h3>Do JWT tokens really work across the switch?</h3>
@@ -360,15 +360,15 @@ await ShapeApp.Run("config/shape.json", args);
                 </div>
                 <div class="mig-faq-item">
                     <h3>What about database performance characteristics?</h3>
-                    <p>Both runtimes use prepared statements; both push <code>?$top</code> / <code>?$skip</code> into SQL; both cache schema introspection. .NET's connection pool is built into the BCL and doesn't need <code>db.persistent</code> opt-in (which PHP needs for PHP-FPM). Net effect: the two runtimes have similar per-request profiles on the same hardware, whether the backend is MySQL, PostgreSQL, SQLite, or SQL Server.</p>
+                    <p>Both runtimes use prepared statements; both push <code>?$top</code> / <code>?$skip</code> into SQL; both cache schema introspection. .NET's connection pool is built into the BCL and doesn't need <code>db.persistent</code> opt-in (which PHP needs for PHP-FPM). Performance has not been benchmarked across the two runtimes.</p>
                 </div>
                 <div class="mig-faq-item">
                     <h3>Can the two runtimes run side-by-side in production?</h3>
-                    <p>Yes — that's the recommended migration path. Behind a load balancer with a weighted split, you can route 5% of traffic to the new runtime, watch metrics, ramp up gradually, and roll back instantly if needed. Both runtimes share the database (no replication), share the auth (same tokens), and share the config (same JSON file).</p>
+                    <p>Yes. Both runtimes can use the same database, the same tokens and the same config file, so you can route a share of traffic to the new one behind a load balancer and move back if needed.</p>
                 </div>
                 <div class="mig-faq-item">
                     <h3>What's NOT compatible across runtimes?</h3>
-                    <p>Three things: (1) hooks and commands written in language-specific code; (2) the <code>FromAssembly</code> entity-first mode in .NET versus the entity-class form in PHP — the attribute / annotation surfaces differ at authoring time; (3) language-specific extension hooks (e.g. PHP autoload tricks, .NET DI registrations). The framework-shaped surface — masks, access, manifest, OpenAPI, MCP — is identical.</p>
+                    <p>Three things: (1) hooks and commands written in language-specific code; (2) the <code>FromAssembly</code> entity-first mode in .NET versus the entity-class form in PHP — the attribute / annotation surfaces differ at authoring time; (3) operational entry points, such as the notification runner (<code>bin/notify.php</code> in PHP, <code>--notify</code> in the .NET host), and language-specific extension hooks (e.g. PHP autoload tricks, .NET DI registrations). The framework-shaped surface — masks, access, manifest, OpenAPI, MCP — is identical.</p>
                 </div>
             </div>
         </div>
