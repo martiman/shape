@@ -114,9 +114,9 @@ public sealed class AttachmentService
         return rows;
     }
 
-    private static void AssertAccess(string action, Resolved cfg, Dictionary<string, Dictionary<string, object?>> parents, Dictionary<string, object?> authContext)
+    private static void AssertAccess(string action, Resolved cfg, Dictionary<string, Dictionary<string, object?>> parents, Dictionary<string, object?> authContext, Dictionary<string, object?>? attachment = null)
     {
-        if (cfg.Access == null || cfg.Access(action, parents, authContext)) return;
+        if (cfg.Access == null || cfg.Access(action, parents, authContext, attachment)) return;
         if (action == "read") throw new ApiException("NOT_FOUND", "Attachment not found.", 404);
         throw new ApiException("AUTH_FORBIDDEN", action == "write" ? "You are not allowed to add attachments here." : "You are not allowed to delete this attachment.", 403);
     }
@@ -187,7 +187,7 @@ public sealed class AttachmentService
         var cfg = Config(name);
         _uploads.Authorize(name, authContext);
         var row = FindRow(cfg.Table, id, authContext);
-        AssertAccess("read", cfg, ParentsOfRow(cfg, row, authContext), authContext);
+        AssertAccess("read", cfg, ParentsOfRow(cfg, row, authContext), authContext, row);
         var c = cfg.Columns;
         var fileKey = Convert.ToString(row.GetValueOrDefault(c["file_key"])) ?? "";
         var stream = (fileKey.Length == 0 ? null : _uploads.StorageFor(name).Open(fileKey))   // no key: row without content (e.g. imported metadata only)
@@ -207,7 +207,7 @@ public sealed class AttachmentService
         _uploads.Authorize(name, authContext);
         var row = FindRow(cfg.Table, id, authContext);
         var parents = ParentsOfRow(cfg, row, authContext);
-        AssertAccess("delete", cfg, parents, authContext);
+        AssertAccess("delete", cfg, parents, authContext, row);
         var outcome = _executor.ExecuteMutations(
             new List<Dictionary<string, object?>>
             {
@@ -246,7 +246,7 @@ public sealed class AttachmentService
     // ── Internals ─────────────────────────────────────────────────────
 
     private sealed record Resolved(string Table, List<string> Fields, Dictionary<string, string> Parents,
-        Func<string, Dictionary<string, Dictionary<string, object?>>, Dictionary<string, object?>, bool>? Access,
+        Func<string, Dictionary<string, Dictionary<string, object?>>, Dictionary<string, object?>, Dictionary<string, object?>?, bool>? Access,
         Action<AttachmentEvent>? OnAttached, Action<AttachmentEvent>? OnDeleted,
         Dictionary<string, string> Columns, Dictionary<string, object?> Defaults);
 

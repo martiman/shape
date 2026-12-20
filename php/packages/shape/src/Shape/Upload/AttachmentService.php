@@ -39,8 +39,8 @@ use ShapeRuntime\Core\BatchExecutor;
  *
  * Parent access check (`access`): the parent's own `.get` mask decides who may READ the parent. When "who may attach to /
  * delete from it" is stricter (e.g. project role Member or higher, a viewer may only look), give `access` a callable
- * `(string $action, array $parents, array $authContext): bool`: `$action` is `read` (download), `write` (upload) or `delete`,
- * `$parents` maps each declared parent field to the parent row as the caller sees it. `false` = refused (403; for `read` 404,
+ * `(string $action, array $parents, array $authContext, ?array $attachment): bool`: `$action` is `read` (download), `write` (upload) or `delete`,
+ * `$parents` maps each declared parent field to the parent row as the caller sees it, `$attachment` is the attachment row for read / delete (null for write; e.g. "the author may delete"). `false` = refused (403; for `read` 404,
  * so the file's existence is not revealed). It runs after the parent was found visible and BEFORE anything is stored.
  *
  * Hooks (`on_attached`, `on_deleted`): called AFTER the row (and file) was stored / removed, with
@@ -174,7 +174,7 @@ final class AttachmentService
         $cfg = $this->config($name);
         $this->uploads->authorize($name, $authContext);
         $row = $this->findRow($cfg['table'], $id, $authContext);
-        $this->assertAccess('read', $cfg, $this->parentsOfRow($cfg, $row, $authContext), $authContext);
+        $this->assertAccess('read', $cfg, $this->parentsOfRow($cfg, $row, $authContext), $authContext, $row);
         $c = $cfg['columns'];
         $key = (string)($row[$c['file_key']] ?? '');
         $stream = $key === '' ? null : $this->uploads->storageFor($name)->open($key);   // no key: row without content (e.g. imported metadata only)
@@ -201,7 +201,7 @@ final class AttachmentService
         $this->uploads->authorize($name, $authContext);
         $row = $this->findRow($cfg['table'], $id, $authContext);
         $parents = $this->parentsOfRow($cfg, $row, $authContext);
-        $this->assertAccess('delete', $cfg, $parents, $authContext);
+        $this->assertAccess('delete', $cfg, $parents, $authContext, $row);
         $res = $this->executor->executeMutations(
             [['ref' => 'attachment', 'table' => $cfg['table'], 'action' => 'delete', 'filter' => ['id' => $row['id']]]],
             $authContext,
@@ -341,9 +341,9 @@ final class AttachmentService
      * @param array<string, array<string, mixed>> $parents
      * @param array<string, mixed> $authContext
      */
-    private function assertAccess(string $action, array $cfg, array $parents, array $authContext): void
+    private function assertAccess(string $action, array $cfg, array $parents, array $authContext, ?array $attachment = null): void
     {
-        if ($cfg['access'] === null || ($cfg['access'])($action, $parents, $authContext) === true) {
+        if ($cfg['access'] === null || ($cfg['access'])($action, $parents, $authContext, $attachment) === true) {
             return;
         }
         if ($action === 'read') {

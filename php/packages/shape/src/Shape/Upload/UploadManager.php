@@ -33,7 +33,8 @@ use ShapeRuntime\Core\ApiException;
  *
  * With `allowed_extensions` or `denied_extensions` set, a built-in list of executable / server-side / script extensions
  * (php, phtml, phar, exe, sh, js, html, …) is refused in EVERY dot-separated part of the name, so `x.php.jpg` is rejected;
- * and for images and PDF the extension must match the detected content (a `.jpg` that is a PDF is refused).
+ * and for images and PDF the extension must match the detected content (a `.jpg` that is a PDF is refused;
+ * switch that last check off with `'match_extension_content' => false` when users often save e.g. a JPEG under a .png name).
  *
  * The wire route is `POST /api.php/upload/<name>` with a multipart body
  * containing a single `file` field. Auth flows through ShapeRouter's
@@ -362,7 +363,7 @@ final class UploadManager
     /** @param array<string, mixed> $entry */
     private function checkExtensionMatchesContent(string $ext, string $detected, array $entry): void
     {
-        if (empty($entry['allowed_extensions'])) {
+        if (empty($entry['allowed_extensions']) || ($entry['match_extension_content'] ?? true) === false) {
             return;
         }
         if (isset(self::MEDIA_EXTENSIONS[$ext]) && self::MEDIA_EXTENSIONS[$ext] !== $detected) {

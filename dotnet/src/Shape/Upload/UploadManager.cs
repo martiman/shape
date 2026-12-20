@@ -284,7 +284,7 @@ public sealed class UploadManager
         }
 
         // With an extension allow-list, a name that claims an image / PDF must be backed by that content (proven by magic bytes).
-        if (entry.AllowedExtensions is { Count: > 0 } && MediaExtensions.TryGetValue(ext, out var expected))
+        if (entry.AllowedExtensions is { Count: > 0 } && entry.MatchExtensionContent && MediaExtensions.TryGetValue(ext, out var expected))
         {
             var content = sniffed ?? "application/octet-stream";
             if (content != expected)

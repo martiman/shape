@@ -26,6 +26,9 @@ public sealed class UploadEntry
     /// </summary>
     public List<string>? AllowedExtensions { get; set; }
 
+    /// <summary>With <see cref="AllowedExtensions"/>, an image / PDF name must match the detected content; set <c>false</c> to switch that check off.</summary>
+    public bool MatchExtensionContent { get; set; } = true;
+
     /// <summary>Extensions refused in any position of the name.</summary>
     public List<string>? DeniedExtensions { get; set; }
 
@@ -70,10 +73,10 @@ public sealed class AttachmentsConfig
     /// <summary>
     /// Optional parent access check for "may attach / delete" being stricter than "may see the parent" (e.g. a project role).
     /// Arguments: action (<c>read</c> download, <c>write</c> upload, <c>delete</c>), the parent rows by form field as the caller sees them,
-    /// the auth context. <c>false</c> = refused (403; for <c>read</c> 404, so the file's existence is not revealed).
+    /// the auth context, the attachment row for read / delete (null for write). <c>false</c> = refused (403; for <c>read</c> 404, so the file's existence is not revealed).
     /// Runs after the parent was found visible and before anything is stored.
     /// </summary>
-    public Func<string, Dictionary<string, Dictionary<string, object?>>, Dictionary<string, object?>, bool>? Access { get; set; }
+    public Func<string, Dictionary<string, Dictionary<string, object?>>, Dictionary<string, object?>, Dictionary<string, object?>?, bool>? Access { get; set; }
 
     /// <summary>
     /// Called AFTER an attachment was stored (<see cref="OnAttached"/>) or removed (<see cref="OnDeleted"/>) so the app can write its own

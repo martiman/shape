@@ -183,7 +183,7 @@ public sealed class AttachmentTests : IDisposable
                 Attachments = new AttachmentsConfig
                 {
                     Table = "case_files", Fields = new() { "case_id" }, Parents = new() { ["case_id"] = "cases" },
-                    Access = (action, parents, auth) =>
+                    Access = (action, parents, auth, attachment) =>
                     {
                         var title = (string)parents["case_id"]["title"]!;
                         calls.Add(action + ":" + title);

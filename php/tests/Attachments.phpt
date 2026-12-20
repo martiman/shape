@@ -160,8 +160,8 @@ $calls = [];
 $guarded = new AttachmentService(new UploadManager(['case_files' => [
     'storage' => ['driver' => 'local', 'path' => $dir], 'roles' => ['user', 'admin'], 'max_size' => 1024 * 1024, 'mime_types' => ['application/pdf'],
     'attachments' => ['table' => 'case_files', 'fields' => ['case_id'], 'parents' => ['case_id' => 'cases'],
-        'access' => static function (string $action, array $parents, array $auth) use (&$calls): bool {
-            $calls[] = $action . ':' . $parents['case_id']['title'];
+        'access' => static function (string $action, array $parents, array $auth, ?array $attachment) use (&$calls): bool {
+            $calls[] = $action . ':' . $parents['case_id']['title'] . ($attachment === null ? '' : '#' . $attachment['filename']);
             return !(($parents['case_id']['title'] === 'viewonly' && $action !== 'read') || ($parents['case_id']['title'] === 'hidden' && $action === 'read'));
         }],
 ]]), $executor);
@@ -169,7 +169,7 @@ $files = count(glob($dir . '/*.pdf') ?: []);
 Assert::same('AUTH_FORBIDDEN', $catch(fn() => $guarded->upload('case_files', $file('x.pdf', $pdf), ['case_id' => '3'], $u1)));   // visible, but read-only
 Assert::same($files, count(glob($dir . '/*.pdf') ?: []));                                                                     // nothing stored
 $ok = $guarded->upload('case_files', $file('x.pdf', $pdf), ['case_id' => '1'], $u1);                                           // allowed parent
-Assert::same(['write:viewonly', 'write:mine'], $calls);
+Assert::same(['write:viewonly', 'write:mine'], $calls);   // write: no attachment row yet
 // rows that exist on a read-only / hidden parent (created without the callback)
 $ro = $svc->upload('case_files', $file('ro.pdf', $pdf), ['case_id' => '3'], $u1);
 $hid = $svc->upload('case_files', $file('hid.pdf', $pdf), ['case_id' => '4'], $u1);
