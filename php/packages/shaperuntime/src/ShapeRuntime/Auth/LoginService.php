@@ -38,6 +38,34 @@ final class LoginService
     {
         $this->ensureLocalLoginEnabled();
 
+        $throttle = $this->throttleConfig();
+        if ($throttle === null) {
+            return $this->loginUnthrottled($payload);
+        }
+
+        $loginKey = $this->throttleLoginKey($payload);
+        $ip = $this->throttleClientIp($throttle);
+        $pdo = $this->newPdo();
+        $this->assertNotThrottled($pdo, $throttle, $loginKey, $ip);
+        try {
+            $result = $this->loginUnthrottled($payload);
+        } catch (ApiException $e) {
+            if ($e->apiCode() === 'AUTH_INVALID_CREDENTIALS') {
+                $this->recordFailedLogin($pdo, $throttle, $loginKey, $ip);
+            }
+            throw $e;
+        }
+        $this->clearFailedLogins($pdo, $throttle, $loginKey);
+        return $result;
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function loginUnthrottled(array $payload): array
+    {
+
         $email = isset($payload['email']) ? trim((string)$payload['email']) : '';
         $password = isset($payload['password']) ? (string)$payload['password'] : '';
 
@@ -1256,5 +1284,109 @@ final class LoginService
             }
         }
         return $out === [] ? ['user', 'admin'] : $out;
+    }
+
+    // ---- login throttling (auth.login_throttle) -------------------------
+
+    /**
+     * Normalised `auth.login_throttle` config, or null when disabled (default).
+     *
+     * @return array{window: int, max_per_login: int, max_per_ip: int, table: string, trusted_proxies: list<string>}|null
+     */
+    private function throttleConfig(): ?array
+    {
+        $cfg = $this->authConfig['login_throttle'] ?? null;
+        if (!is_array($cfg) || ($cfg['enabled'] ?? false) !== true) {
+            return null;
+        }
+        $proxies = [];
+        foreach (is_array($cfg['trusted_proxies'] ?? null) ? $cfg['trusted_proxies'] : [] as $p) {
+            if (is_string($p) && $p !== '') {
+                $proxies[] = $p;
+            }
+        }
+        return [
+            'window' => max(60, (int)($cfg['window_seconds'] ?? 900)),
+            'max_per_login' => max(1, (int)($cfg['max_per_login'] ?? 8)),
+            'max_per_ip' => max(1, (int)($cfg['max_per_ip'] ?? 40)),
+            'table' => $this->safeTableName((string)($cfg['table'] ?? 'login_attempts'), 'login_attempts'),
+            'trusted_proxies' => $proxies,
+        ];
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function throttleLoginKey(array $payload): string
+    {
+        $login = isset($payload['email']) ? trim((string)$payload['email']) : '';
+        return substr(mb_strtolower($login), 0, 190);
+    }
+
+    /**
+     * Client IP: REMOTE_ADDR, or — only when REMOTE_ADDR is a configured trusted proxy —
+     * the right-most X-Forwarded-For entry that is not itself a trusted proxy.
+     *
+     * @param array{trusted_proxies: list<string>} $cfg
+     */
+    private function throttleClientIp(array $cfg): string
+    {
+        $remote = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+        if ($remote !== '' && in_array($remote, $cfg['trusted_proxies'], true)) {
+            $xff = (string)($_SERVER['HTTP_X_FORWARDED_FOR'] ?? '');
+            $parts = array_reverse(array_map('trim', explode(',', $xff)));
+            foreach ($parts as $candidate) {
+                if ($candidate !== '' && !in_array($candidate, $cfg['trusted_proxies'], true)
+                    && filter_var($candidate, FILTER_VALIDATE_IP) !== false) {
+                    return $candidate;
+                }
+            }
+        }
+        return substr($remote !== '' ? $remote : 'unknown', 0, 45);
+    }
+
+    /** @param array{window: int, max_per_login: int, max_per_ip: int, table: string} $cfg */
+    private function assertNotThrottled(PDO $pdo, array $cfg, string $loginKey, string $ip): void
+    {
+        $since = time() - $cfg['window'];
+        try {
+            foreach ([['login_key', $loginKey, $cfg['max_per_login']], ['ip', $ip, $cfg['max_per_ip']]] as [$col, $val, $max]) {
+                $stmt = $pdo->prepare("SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM {$cfg['table']} WHERE {$col} = :v AND created_at > :since");
+                $stmt->execute(['v' => $val, 'since' => $since]);
+                $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+                if ((int)($row['n'] ?? 0) >= $max) {
+                    $retry = max(1, (int)($row['oldest'] ?? time()) + $cfg['window'] - time());
+                    throw new ApiException(
+                        'AUTH_RATE_LIMITED',
+                        'Too many failed login attempts. Try again later.',
+                        429,
+                        null,
+                        ['retry_after' => $retry, 'hint' => "Wait {$retry} seconds before trying again."]
+                    );
+                }
+            }
+        } catch (PDOException) {
+            throw new ApiException('AUTH_CONFIG_ERROR', "Login throttling is enabled but table '{$cfg['table']}' is not usable.", 500);
+        }
+    }
+
+    /** @param array{window: int, table: string} $cfg */
+    private function recordFailedLogin(PDO $pdo, array $cfg, string $loginKey, string $ip): void
+    {
+        $now = time();
+        try {
+            $pdo->prepare("DELETE FROM {$cfg['table']} WHERE created_at <= :cutoff")->execute(['cutoff' => $now - $cfg['window']]);
+            $pdo->prepare("INSERT INTO {$cfg['table']} (login_key, ip, created_at) VALUES (:l, :i, :t)")
+                ->execute(['l' => $loginKey, 'i' => $ip, 't' => $now]);
+        } catch (PDOException) {
+            // Never let bookkeeping hide the real 401.
+        }
+    }
+
+    /** @param array{table: string} $cfg */
+    private function clearFailedLogins(PDO $pdo, array $cfg, string $loginKey): void
+    {
+        try {
+            $pdo->prepare("DELETE FROM {$cfg['table']} WHERE login_key = :l")->execute(['l' => $loginKey]);
+        } catch (PDOException) {
+        }
     }
 }

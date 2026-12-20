@@ -57,7 +57,8 @@ write, an error it must recover from, or a translation step it must perform?*
 | `local_login_disabled` short-circuit (`AUTH_NOT_CONFIGURED`) | ✅ | ✅ | For OIDC-only `users` schemas |
 | Auto JWT secret on first boot | ✅ | ✅ | .NET writes `<base>/.shape/jwt-secret` (0600 on Unix, 0.3.0) |
 | Rate limiting per role | 📋 | 📋 | Roadmap **G** |
-| Account lockout / failed-login throttle | 📋 | 📋 | Gap noted vs. sqlbackend; not yet scheduled |
+| Failed-login throttle (`auth.login_throttle`) | ✅ | ✅ | Per login + per IP sliding window, HTTP 429 `AUTH_RATE_LIMITED` + `Retry-After`; opt-in, own `login_attempts` table. See [AUTH.md](docs/shape/AUTH.md) |
+| Explicit SMTP TLS verification (chain, host name, SNI) | ✅ | ✅ | `verify_peer` opt-out for dev only; tested against a self-signed server |
 
 ### Access & scoping
 | Feature | PHP | .NET | Notes |

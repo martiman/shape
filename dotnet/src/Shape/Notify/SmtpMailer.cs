@@ -91,8 +91,13 @@ public sealed class SmtpMailer : IMailer
 
     private Stream Tls(Stream inner)
     {
-        var ssl = new SslStream(inner, false);
-        ssl.AuthenticateAsClient(_t.Host);
+        // Explicit verification: chain + host name (TargetHost doubles as SNI) unless the operator opted out.
+        var ssl = new SslStream(inner, false, _t.VerifyPeer ? null : (_, _, _, _) => true);
+        ssl.AuthenticateAsClient(new SslClientAuthenticationOptions
+        {
+            TargetHost = _t.Host,
+            CertificateRevocationCheckMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck,
+        });
         return ssl;
     }
 

@@ -20,7 +20,34 @@ final class SmtpMailer implements MailerInterface
         private readonly string $from,
         private readonly string $fromName = '',
         private readonly int $timeout = 15,
+        /** TLS certificate + host-name verification (ssl/tls modes). Disable only for local development. */
+        private readonly bool $verifyPeer = true,
     ) {
+    }
+
+    /**
+     * Explicit TLS verification (never rely on PHP defaults, which differ across versions/builds):
+     * certificate chain, host name and SNI are all checked against the configured SMTP host.
+     *
+     * @return array<string, mixed>
+     */
+    private function tlsOptions(): array
+    {
+        return [
+            'verify_peer' => $this->verifyPeer,
+            'verify_peer_name' => $this->verifyPeer,
+            'allow_self_signed' => !$this->verifyPeer,
+            'peer_name' => $this->host,
+            'SNI_enabled' => true,
+            'SNI_server_name' => $this->host,
+            'disable_compression' => true,
+        ];
+    }
+
+    /** @return resource */
+    private function tlsContext()
+    {
+        return stream_context_create(['ssl' => $this->tlsOptions()]);
     }
 
     public function send(string $to, string $subject, string $text, ?string $html = null): void
@@ -34,7 +61,7 @@ final class SmtpMailer implements MailerInterface
         $data = (string)preg_replace('/^\./m', '..', $data);   // dot-stuffing
 
         $remote = ($this->encryption === 'ssl' ? 'ssl://' : 'tcp://') . $this->host . ':' . $this->port;
-        $fp = @stream_socket_client($remote, $errno, $errstr, $this->timeout);
+        $fp = @stream_socket_client($remote, $errno, $errstr, $this->timeout, STREAM_CLIENT_CONNECT, $this->tlsContext());
         if ($fp === false) {
             throw new \RuntimeException("SMTP connect to {$this->host}:{$this->port} failed: {$errstr} ({$errno})");
         }
@@ -46,6 +73,7 @@ final class SmtpMailer implements MailerInterface
             $this->command($fp, "EHLO {$ehlo}", [250]);
             if ($this->encryption === 'tls') {
                 $this->command($fp, 'STARTTLS', [220]);
+                stream_context_set_option($fp, ['ssl' => $this->tlsOptions()]);
                 if (@stream_socket_enable_crypto($fp, true, STREAM_CRYPTO_METHOD_TLS_CLIENT) !== true) {
                     throw new \RuntimeException('SMTP STARTTLS handshake failed.');
                 }

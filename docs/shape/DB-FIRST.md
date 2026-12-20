@@ -1053,7 +1053,7 @@ Options: `--rule=NAME`, `--dry-run` (show what would be queued/sent, write nothi
 
 **Limits and hygiene.** At most `max_rows` (default 50, max 199) rows are listed per mail, with "… +N" for the rest. Subjects have line breaks removed and recipients are validated before any header is built, so row data can never inject headers. HTML escapes every cell. Bodies are sent as UTF-8 base64 (`text/plain`, plus an HTML alternative).
 
-**Transports.** `smtp` is a small built-in client (implicit TLS `ssl`, STARTTLS `tls`, or `none`; AUTH PLAIN/LOGIN) with no dependencies — fine for tens of mails per run. `mail` (PHP only) uses `mail()`, which most shared hostings route to their own sendmail. `log` writes "to + subject" only. For anything bigger implement `MailerInterface` / `IMailer` (PHPMailer, MailKit, a mail API) and pass it to `NotifyCommand::run(..., $mailer)` / `NotifyRunner.Run(..., mailer)`.
+**Transports.** `smtp` is a small built-in client (implicit TLS `ssl`, STARTTLS `tls`, or `none`; AUTH PLAIN/LOGIN) with no dependencies — fine for tens of mails per run. For `ssl`/`tls` the server certificate chain, host name and SNI are **verified explicitly** against `host`; a self-signed or mismatching certificate makes the send fail. Set `'verify_peer' => false` (.NET: `VerifyPeer = false`) in the transport only for local development. `mail` (PHP only) uses `mail()`, which most shared hostings route to their own sendmail. `log` writes "to + subject" only. For anything bigger implement `MailerInterface` / `IMailer` (PHPMailer, MailKit, a mail API) and pass it to `NotifyCommand::run(..., $mailer)` / `NotifyRunner.Run(..., mailer)`.
 
 ### Instant mails on events
 

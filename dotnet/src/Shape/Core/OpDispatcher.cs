@@ -118,7 +118,10 @@ public sealed class OpDispatcher
         {
             case "auth.token":
             case "auth.login":
-                return (_loginService.Login(payload), 200);
+                return (_loginService.Login(
+                    payload,
+                    context.Connection.RemoteIpAddress?.ToString(),
+                    context.Request.Headers["X-Forwarded-For"].ToString()), 200);
 
             case "auth.refresh":
                 return (_loginService.Refresh(payload), 200);

@@ -9,6 +9,7 @@
 ## Deep documentation
 
 - [DB-First mode](../docs/shape/DB-FIRST.md): Configuration reference. `access` policy, soft-delete by `deleted_at` convention, secret tables, schema-driven validators, `quickStart()` defaults, auto-SQLite.
+- [Auth](../docs/shape/AUTH.md): Local JWT login, refresh rotation, OIDC, token exchange, failed-login throttling (`auth.login_throttle`).
 - [MCP server](../docs/shape/MCP.md): Built-in Model Context Protocol server. Stdio for Claude Desktop / Cursor / Cline, streamable-HTTP for hosted backends. Auth-aware `tools/list`, the `shape://README.md` resource that replaces exploratory tool calls.
 - [Manifest API](../docs/shape/MANIFEST-API.md): Manifest shape, LLM tool-call format (Anthropic + OpenAI), self-documenting error envelope.
 - [Why Shape](../docs/shape/WHY-SHAPE.md): Design and security model — masks as the gate, schema as source of truth, conventions, self-describing API.

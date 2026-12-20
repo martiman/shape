@@ -44,6 +44,8 @@ public static class JsonResponse
         {
             foreach (var (key, value) in details)
                 error[key] = value;
+            if (details.TryGetValue("retry_after", out var ra) && ra is int seconds)
+                context.Response.Headers["Retry-After"] = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         var body = new Dictionary<string, object?> { ["error"] = error };

@@ -265,6 +265,9 @@ public sealed class AuthConfig
     /// <c>"email"</c> (default, must be a valid email) or <c>"any"</c> (e.g. "jan.novak").
     /// </summary>
     public string LoginFormat { get; set; } = "email";
+
+    /// <summary>Failed-login throttling (<c>auth.login_throttle</c>); disabled by default.</summary>
+    public LoginThrottleConfig LoginThrottle { get; set; } = new();
     public List<string> AssignableRoles { get; set; } = new() { "user", "admin" };
 
     /// <summary>
@@ -305,4 +308,22 @@ public sealed class AuthConfig
 
     /// <summary>Copied from <c>ShapeConfig.Scopes</c> so auth can issue / validate per-dimension claims.</summary>
     public Dictionary<string, ScopeConfig>? Scopes { get; set; }
+}
+
+
+/// <summary>
+/// Failed-login throttling: counts failed <c>auth.token</c> attempts per login name and per client IP inside
+/// a sliding window and answers HTTP 429 (<c>AUTH_RATE_LIMITED</c> + <c>Retry-After</c>) once a limit is hit.
+/// Mirrors the PHP <c>auth.login_throttle</c> config.
+/// </summary>
+public sealed class LoginThrottleConfig
+{
+    public bool Enabled { get; set; }
+    public int WindowSeconds { get; set; } = 900;
+    public int MaxPerLogin { get; set; } = 8;
+    public int MaxPerIp { get; set; } = 40;
+    public string Table { get; set; } = "login_attempts";
+
+    /// <summary>X-Forwarded-For is honoured only when the direct peer is in this list.</summary>
+    public List<string> TrustedProxies { get; set; } = new();
 }

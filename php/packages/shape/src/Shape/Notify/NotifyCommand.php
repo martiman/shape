@@ -99,7 +99,8 @@ final class NotifyCommand
                 isset($t['pass']) ? (string)$t['pass'] : null,
                 $from,
                 $fromName,
-                (int)($t['timeout'] ?? 15)
+                (int)($t['timeout'] ?? 15),
+                ($t['verify_peer'] ?? true) !== false
             ),
             default => throw new \InvalidArgumentException("Unknown notifications transport driver '{$driver}' (log, mail, smtp)."),
         };

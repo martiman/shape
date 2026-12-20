@@ -245,8 +245,11 @@ final class AppRouter
     {
         http_response_code($status);
         header('Content-Type: application/json');
+        if (isset($details['retry_after']) && is_int($details['retry_after'])) {
+            header('Retry-After: ' . $details['retry_after']);
+        }
         $error = ['code' => $code, 'message' => $message];
-        foreach (['expected', 'example', 'hint', 'ref', 'detail', 'scope'] as $key) {
+        foreach (['expected', 'example', 'hint', 'ref', 'detail', 'scope', 'retry_after'] as $key) {
             if (array_key_exists($key, $details)) {
                 $error[$key] = $details[$key];
             }

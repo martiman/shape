@@ -178,6 +178,16 @@ public static class ConfigLoader
         if (dto.PasswordMinLength.HasValue) auth.PasswordMinLength = dto.PasswordMinLength.Value;
         if (!string.IsNullOrEmpty(dto.LoginFormat)) auth.LoginFormat = dto.LoginFormat!;
         if (dto.AssignableRoles != null) auth.AssignableRoles = dto.AssignableRoles;
+        if (dto.LoginThrottle != null)
+        {
+            var t = auth.LoginThrottle;
+            if (dto.LoginThrottle.Enabled.HasValue) t.Enabled = dto.LoginThrottle.Enabled.Value;
+            if (dto.LoginThrottle.WindowSeconds.HasValue) t.WindowSeconds = dto.LoginThrottle.WindowSeconds.Value;
+            if (dto.LoginThrottle.MaxPerLogin.HasValue) t.MaxPerLogin = dto.LoginThrottle.MaxPerLogin.Value;
+            if (dto.LoginThrottle.MaxPerIp.HasValue) t.MaxPerIp = dto.LoginThrottle.MaxPerIp.Value;
+            if (!string.IsNullOrEmpty(dto.LoginThrottle.Table)) t.Table = dto.LoginThrottle.Table!;
+            if (dto.LoginThrottle.TrustedProxies != null) t.TrustedProxies = dto.LoginThrottle.TrustedProxies;
+        }
         if (dto.LocalLoginDisabled.HasValue) auth.LocalLoginDisabled = dto.LocalLoginDisabled.Value;
         if (dto.Oidc != null) auth.Oidc = MapOidc(dto.Oidc);
         return auth;
@@ -621,8 +631,19 @@ public static class ConfigLoader
         public int? PasswordMinLength { get; set; }
         public string? LoginFormat { get; set; }
         public List<string>? AssignableRoles { get; set; }
+        public LoginThrottleDto? LoginThrottle { get; set; }
         public bool? LocalLoginDisabled { get; set; }
         public OidcDto? Oidc { get; set; }
+    }
+
+    private sealed class LoginThrottleDto
+    {
+        public bool? Enabled { get; set; }
+        public int? WindowSeconds { get; set; }
+        public int? MaxPerLogin { get; set; }
+        public int? MaxPerIp { get; set; }
+        public string? Table { get; set; }
+        public List<string>? TrustedProxies { get; set; }
     }
 
     private sealed class OidcDto
