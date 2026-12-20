@@ -1002,8 +1002,15 @@ final class ShapeRouter
         $file = $service->open($name, $key, $auth);
         // RFC 5987 filename*, plus an ASCII fallback. attachment + nosniff: never rendered in the app origin.
         $ascii = preg_replace('/[^A-Za-z0-9._-]+/', '_', $file['filename']) ?: 'file';
+        // `?inline=1` shows the file in the browser, but only for the endpoint's `inline_mime_types` (images, PDF; never HTML/SVG),
+        // and sandboxed with a locked-down CSP. Everything else stays a download.
+        $wantInline = isset($_GET['inline']) && $_GET['inline'] !== '' && $_GET['inline'] !== '0';
+        $inline = $wantInline && in_array($file['mime_type'], array_map('strval', (array)($uploads[$name]['inline_mime_types'] ?? [])), true);
         header('Content-Type: ' . ($file['mime_type'] !== '' ? $file['mime_type'] : 'application/octet-stream'));
-        header("Content-Disposition: attachment; filename=\"{$ascii}\"; filename*=UTF-8''" . rawurlencode($file['filename']));
+        header('Content-Disposition: ' . ($inline ? 'inline' : 'attachment') . "; filename=\"{$ascii}\"; filename*=UTF-8''" . rawurlencode($file['filename']));
+        if ($inline) {
+            header("Content-Security-Policy: default-src 'none'; sandbox");
+        }
         header('X-Content-Type-Options: nosniff');
         header('Cache-Control: private, no-store');
         header('Content-Length: ' . $file['size']);

@@ -29,6 +29,9 @@ public sealed class UploadEntry
     /// <summary>Extensions refused in any position of the name.</summary>
     public List<string>? DeniedExtensions { get; set; }
 
+    /// <summary>MIME types a private attachment may be shown inline with <c>?inline=1</c> (images, PDF; never HTML/SVG). Others stay downloads.</summary>
+    public List<string>? InlineMimeTypes { get; set; }
+
     /// <summary>Size limit per extension (bytes); overrides <see cref="MaxSize"/> for that type.</summary>
     public Dictionary<string, long>? MaxSizeByExtension { get; set; }
 

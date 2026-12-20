@@ -140,8 +140,12 @@ public static class ShapeRouter
         var ascii = System.Text.RegularExpressions.Regex.Replace(opened.Filename, "[^A-Za-z0-9._-]+", "_");
         context.Response.StatusCode = 200;
         context.Response.ContentType = opened.MimeType.Length > 0 ? opened.MimeType : "application/octet-stream";
+        // ?inline=1 shows the file in the browser, but only for the endpoint's InlineMimeTypes (images, PDF; never HTML/SVG), sandboxed.
+        var q = context.Request.Query["inline"].ToString();
+        var inline = q.Length > 0 && q != "0" && (uploadManager.Entry(name)?.InlineMimeTypes?.Contains(opened.MimeType) ?? false);
         context.Response.Headers["Content-Disposition"] =
-            $"attachment; filename=\"{ascii}\"; filename*=UTF-8''{Uri.EscapeDataString(opened.Filename)}";
+            $"{(inline ? "inline" : "attachment")}; filename=\"{ascii}\"; filename*=UTF-8''{Uri.EscapeDataString(opened.Filename)}";
+        if (inline) context.Response.Headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         context.Response.Headers["Cache-Control"] = "private, no-store";
         context.Response.Headers["ETag"] = $"\"{opened.Sha256}\"";

@@ -731,7 +731,7 @@ CREATE TABLE case_files (
 | Route | Does |
 |---|---|
 | `POST /api.php/upload/<name>` (multipart: `file` + declared fields) | stores the file, inserts the row, returns `{id, filename, size, mime_type, sha256, <fields>}` — **no URL** |
-| `GET /api.php/files/<name>/<id>` | streams the file (`attachment`, `nosniff`, `Cache-Control: private, no-store`, `ETag` = sha256) |
+| `GET /api.php/files/<name>/<id>` | streams the file (`attachment`, `nosniff`, `Cache-Control: private, no-store`, `ETag` = sha256); with `?inline=1` and the file's type in the endpoint's `inline_mime_types` (images, PDF — never HTML/SVG) it is shown `inline` under `Content-Security-Policy: default-src 'none'; sandbox` |
 | `DELETE /api.php/files/<name>/<id>` | deletes the row, then the file |
 
 Guarantees:
