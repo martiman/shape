@@ -129,5 +129,7 @@ public sealed class CommandContext
     public void Rollback() => _database.Rollback();
     public bool InTransaction => _database.IsInTransaction;
     public Database Database => _database;
+    /// <summary>The request's BatchExecutor, for commands that reuse a module (e.g. an <c>AttachmentService</c>).</summary>
+    public BatchExecutor Executor => _executor;
     public Dictionary<string, object?> AuthContext => _authContext;
 }

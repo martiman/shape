@@ -182,4 +182,13 @@ final class CommandContext
     {
         return $this->database;
     }
+
+    /**
+     * The request's BatchExecutor, for commands that reuse a module (e.g. `new AttachmentService($uploads, $ctx->executor())`):
+     * masks, scopes and mutations then run exactly as for the caller's own API requests.
+     */
+    public function executor(): BatchExecutor
+    {
+        return $this->executor;
+    }
 }
