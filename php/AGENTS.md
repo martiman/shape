@@ -104,6 +104,8 @@ Shape already ships these; each is configuration, not code. Reaching for a hand-
 | Row-level / multi-tenant scoping | `scopes`, `tenancy` | `../docs/shape/MULTI-TENANCY-PLAN.md`, `../STATUS.md` |
 | Audit trail with old/new values | `audit_log` table, `audit_diff` | `../docs/shape/DB-FIRST.md` |
 
+Modules (Audit, Notify, Upload, Pdf) follow the rules in `../docs/shape/MODULES.md` (`../modules.json`; a module uses only its own namespace, its `requires` and the listed core API).
+
 The authoritative list of what exists (and what does not) is the matrix in `../STATUS.md`: read it before proposing a new feature, and **update it in the same commit as the feature**.
 
 ---

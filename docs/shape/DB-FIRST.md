@@ -705,7 +705,14 @@ Static URLs are fine for covers and logos, not for a lawyer's case file. Add an 
             'table'   => 'case_files',             // ordinary table (below); needs an `access` entry
             'fields'  => ['case_id'],              // form fields copied into the row
             'parents' => ['case_id' => 'cases'],   // optional: caller must be able to read cases.get(case_id)
+            'access'  => fn(string $action, array $parents, array $auth): bool => true,   // optional: stricter than "can see the parent" (below)
+            'columns'  => ['file_key' => 'storage_path', 'filename' => 'file_name'],   // optional: an existing table with other column names
+            'defaults' => ['posted_at' => fn(array $auth, array $parents) => gmdate('Y-m-d H:i:s')],   // optional: values for other NOT NULL columns
+            'on_attached' => fn(array $event) => null,   // optional hooks: write your own history / audit entry (below)
+            'on_deleted'  => fn(array $event) => null,
         ],
+        // optional file-name rules (below):
+        'allowed_extensions' => ['pdf', 'png', 'zip'], 'denied_extensions' => ['svg'], 'max_size_by_extension' => ['png' => 2 * 1024 * 1024],
     ],
 ],
 ```
@@ -724,7 +731,7 @@ CREATE TABLE case_files (
 | Route | Does |
 |---|---|
 | `POST /api.php/upload/<name>` (multipart: `file` + declared fields) | stores the file, inserts the row, returns `{id, filename, size, mime_type, sha256, <fields>}` — **no URL** |
-| `GET /api.php/files/<name>/<id>` | streams the file (`attachment`, `nosniff`, `Cache-Control: private, no-store`, `ETag` = sha256) |
+| `GET /api.php/files/<name>/<id>` | streams the file (`attachment`, `nosniff`, `Cache-Control: private, no-store`, `ETag` = sha256); with `?inline=1` and the file's type in the endpoint's `inline_mime_types` (images, PDF — never HTML/SVG) it is shown `inline` under `Content-Security-Policy: default-src 'none'; sandbox` |
 | `DELETE /api.php/files/<name>/<id>` | deletes the row, then the file |
 
 Guarantees:
@@ -732,6 +739,10 @@ Guarantees:
 - **Same rules as every mutation.** The row is inserted and deleted through `BatchExecutor`, so access roles, row scopes, tenancy, validators and the audit log apply; the scope value is stamped from the caller's token.
 - **404, not 403.** A row the caller may not see answers exactly like a missing one — no existence oracle.
 - **Parent checked first.** With `parents`, the referenced row is read through its scoped `.get` mask *before* anything is stored; uploading to somebody else's case stores nothing.
+- **Stricter than visibility: `access`.** Seeing a parent is not always enough to change it (a project *viewer* may read a ticket but not attach files). `access(action, parents, auth, attachment)` is called with `read` (download), `write` (upload) or `delete`, `parents` = the parent rows by form field as the caller sees them and `attachment` = the attachment row for read / delete (`null` for write; lets you say "the author may delete") (so the callback can look at the row's project and the caller's role there). `false` answers 403 (`AUTH_FORBIDDEN`) for write/delete and 404 for read; it runs after the parent was found visible and before anything is stored. .NET: `AttachmentsConfig.Access`.
+- **An existing table (`columns`, `defaults`).** The service fills `file_key, filename, mime_type, size_bytes, sha256`; `columns` maps those names onto the columns your table already has (`'file_key' => 'storage_path'`), so rows and files created before Shape keep working **without moving or renaming anything**: a file is found by whatever key the row holds (any key without `..`). A row without a key (metadata only, e.g. imported) answers 404 on download and can still be deleted. `defaults` supplies further NOT NULL columns on insert (a value or `fn(array $auth, array $parents)`; audit columns `created_*` are stamped as usual). Column names are validated. .NET: `AttachmentsConfig.Columns` / `Defaults`.
+- **File-name rules.** `allowed_extensions` (lower case, no dot; anything else is refused, as is a file without an extension), `denied_extensions` and `max_size_by_extension` (overrides `max_size` for that type). With an allow- or deny-list a built-in list of executable / server-side / script extensions (php, phtml, phar, exe, sh, js, html, …) is refused in **every** dot-separated part of the name, so `x.php.jpg` and `x.pdf.php` are rejected (case-insensitive), and for images and PDF the extension must agree with the **detected** content (a `.png` that is a PDF is refused; `'match_extension_content' => false` / `MatchExtensionContent = false` switches that last check off, e.g. when users often save a JPEG under a .png name). The stored key never uses the client's name, so without these options nothing changes for existing apps. .NET: `UploadEntry.AllowedExtensions` / `DeniedExtensions` / `MaxSizeByExtension`.
+- **Hooks.** `on_attached` / `on_deleted` get `['upload' => name, 'attachment' => ['id','filename','size','mime_type','sha256', <fields>], 'parents' => [field => row], 'auth' => authContext]` after the row and file were stored / removed — e.g. to add an entry to a ticket's history. A hook that throws is logged and does not undo or fail the operation. .NET: `AttachmentsConfig.OnAttached` / `OnDeleted` with an `AttachmentEvent`.
 - **No orphans.** If the insert is refused the stored file is removed; on delete the file goes after the row.
 - **Integrity.** `sha256` is computed from the uploaded bytes and kept in the row (useful for contracts and invoices).
 - Primary keys of the attachment and parent tables are assumed to be named `id`. Reading the table through the normal API (`/api.php/case_files`) lists metadata only; bytes are reachable solely through `/files/`.

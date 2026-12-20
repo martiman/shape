@@ -34,6 +34,30 @@ public sealed class AttCaseFile
     [Column(Length = 64)] public string Sha256 { get; set; } = "";
 }
 
+[Entity("issues", Writable = true)]
+[Access(Roles = new[] { "user", "admin" })]
+public sealed class LgIssue
+{
+    [Id][AutoIncrement] public int Id { get; set; }
+    public int OwnerId { get; set; }
+    [Column(Length = 50)] public string Title { get; set; } = "";
+}
+
+[Entity("issue_attachments", Writable = true)]
+[Access(Roles = new[] { "user", "admin" })]
+public sealed class LgAttachment
+{
+    [Id][AutoIncrement] public int Id { get; set; }
+    public int IssueId { get; set; }
+    public int OwnerId { get; set; }
+    [Column(Length = 255)] public string FileName { get; set; } = "";
+    [Column(Length = 100)] public string? MimeType { get; set; }
+    public long SizeBytes { get; set; }
+    [Column(Length = 30)] public string PostedAt { get; set; } = "";
+    [Column(Length = 500)] public string? StoragePath { get; set; }
+    [Column(Length = 64)] public string? Sha256 { get; set; }
+}
+
 /// <summary>Private attachments — mirror of the PHP Attachments.phpt.</summary>
 public sealed class AttachmentTests : IDisposable
 {
@@ -46,6 +70,7 @@ public sealed class AttachmentTests : IDisposable
     private readonly string _dbFile = Path.Combine(Path.GetTempPath(), $"shape-att-{Guid.NewGuid():N}.db");
     private readonly Database _db;
     private readonly AttachmentService _svc;
+    private readonly BatchExecutor _executor;
     private readonly DocumentService _docs;
 
     private static readonly byte[] Pdf = Encoding.ASCII.GetBytes("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
@@ -70,7 +95,7 @@ public sealed class AttachmentTests : IDisposable
                 ["case_files"] = new() { "user", "admin" }
             }
         });
-        var executor = new BatchExecutor(_db, new MaskRegistry(config.Masks), new ValidatorRegistry(), null, Scopes);
+        var executor = _executor = new BatchExecutor(_db, new MaskRegistry(config.Masks), new ValidatorRegistry(), null, Scopes);
         var uploads = new UploadManager(new()
         {
             ["case_files"] = new UploadEntry
@@ -143,6 +168,156 @@ public sealed class AttachmentTests : IDisposable
     {
         try { await a(); } catch (ApiException e) { return e.ApiCode; }
         return "(none)";
+    }
+
+    [Fact]
+    public async Task Parent_access_callback_can_be_stricter_than_parent_visibility()
+    {
+        _db.Exec("INSERT INTO cases (owner_id, title) VALUES (1, 'viewonly'), (1, 'hidden')", new());   // ids 3, 4
+        var calls = new List<string>();
+        var guarded = new AttachmentService(new UploadManager(new()
+        {
+            ["case_files"] = new UploadEntry
+            {
+                Storage = new() { Driver = "local", Path = _dir }, Roles = new() { "user", "admin" }, MaxSize = 1024 * 1024, MimeTypes = new() { "application/pdf" },
+                Attachments = new AttachmentsConfig
+                {
+                    Table = "case_files", Fields = new() { "case_id" }, Parents = new() { ["case_id"] = "cases" },
+                    Access = (action, parents, auth, attachment) =>
+                    {
+                        var title = (string)parents["case_id"]["title"]!;
+                        calls.Add(action + ":" + title);
+                        return !((title == "viewonly" && action != "read") || (title == "hidden" && action == "read"));
+                    }
+                }
+            }
+        }), _executor);
+        var u1 = Ctx("user", 1);
+        Assert.Equal("AUTH_FORBIDDEN", await CodeAsync(() => guarded.UploadAsync("case_files", Files("x.pdf", Pdf), Form("3"), u1)));   // visible, read-only
+        Assert.Equal(0, StoredCount());                                                                                               // nothing stored
+        var ok = await guarded.UploadAsync("case_files", Files("x.pdf", Pdf), Form("1"), u1);
+        Assert.Equal(new[] { "write:viewonly", "write:mine" }, calls.ToArray());
+        var ro = await _svc.UploadAsync("case_files", Files("ro.pdf", Pdf), Form("3"), u1);
+        var hid = await _svc.UploadAsync("case_files", Files("hid.pdf", Pdf), Form("4"), u1);
+        guarded.Open("case_files", Convert.ToInt64(ro["id"]), u1).Stream.Dispose();                                                  // read allowed
+        Assert.Equal("AUTH_FORBIDDEN", Code(() => guarded.Delete("case_files", Convert.ToInt64(ro["id"]), u1)));                     // delete not
+        Assert.Equal("NOT_FOUND", Code(() => guarded.Open("case_files", Convert.ToInt64(hid["id"]), u1)));                           // refused read = missing
+        Assert.Equal("NOT_FOUND", await CodeAsync(() => guarded.UploadAsync("case_files", Files("x.pdf", Pdf), Form("2"), u1)));     // invisible parent wins
+        guarded.Delete("case_files", Convert.ToInt64(ok["id"]), u1);
+        _svc.Delete("case_files", Convert.ToInt64(ro["id"]), u1);
+        _svc.Delete("case_files", Convert.ToInt64(hid["id"]), u1);
+        Assert.Equal(0, StoredCount());
+    }
+
+    [Fact]
+    public async Task File_name_rules_refuse_double_extensions_and_mismatching_content_and_hooks_fire()
+    {
+        var events = new List<string>();
+        var strict = new AttachmentService(new UploadManager(new()
+        {
+            ["case_files"] = new UploadEntry
+            {
+                Storage = new() { Driver = "local", Path = _dir }, Roles = new() { "user", "admin" }, MaxSize = 1024 * 1024,
+                AllowedExtensions = new() { "pdf", "png", "ZIP" }, DeniedExtensions = new() { "svg" }, MaxSizeByExtension = new() { ["png"] = 20 },
+                Attachments = new AttachmentsConfig
+                {
+                    Table = "case_files", Fields = new() { "case_id" }, Parents = new() { ["case_id"] = "cases" },
+                    OnAttached = e => events.Add($"attached|{e.Attachment["filename"]}|{e.Attachment["case_id"]}|{e.Parents["case_id"]["title"]}|{e.Auth["id"]}"),
+                    OnDeleted = e => { events.Add($"deleted|{e.Attachment["filename"]}|{e.Attachment["id"]}|{e.Upload}"); throw new InvalidOperationException("hook failure is not fatal"); }
+                }
+            }
+        }), _executor);
+        var u1 = Ctx("user", 1);
+        Task<string> Bad(string name, byte[]? bytes = null) => CodeAsync(() => strict.UploadAsync("case_files", Files(name, bytes ?? Pdf), Form("1"), u1));
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("run.exe"));                        // not in the allowlist
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("noextension"));
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("x.php.pdf"));                      // double extension
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("x.pdf.php"));
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("x.svg.pdf"));                      // denied in any position
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("x.PHP.PDF"));                      // case-insensitive
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("x.png"));                          // PDF content under a .png name (and over its 20-byte limit)
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("picture.pdf", Encoding.ASCII.GetBytes("just text\n")));
+        Assert.Equal(0, StoredCount());                                                       // every refusal left nothing behind
+        Assert.Empty(events);
+        var ok = await strict.UploadAsync("case_files", Files("Report.v2.FINAL.PDF", Pdf), Form("1"), u1);
+        Assert.Equal(new[] { "attached|Report.v2.FINAL.PDF|1|mine|1" }, events.ToArray());
+        strict.Delete("case_files", Convert.ToInt64(ok["id"]), u1);                           // the throwing hook does not undo the delete
+        Assert.Equal($"deleted|Report.v2.FINAL.PDF|{ok["id"]}|case_files", events[1]);
+        Assert.Equal("NOT_FOUND", Code(() => strict.Open("case_files", Convert.ToInt64(ok["id"]), u1)));
+        Assert.Equal(0, StoredCount());
+        // no extension option: unchanged for existing apps (x.php.pdf accepted, the stored key never uses the client name)
+        var legacy = await _svc.UploadAsync("case_files", Files("x.php.pdf", Pdf), Form("1"), u1);
+        _svc.Delete("case_files", Convert.ToInt64(legacy["id"]), u1);
+    }
+
+    [Fact]
+    public async Task Existing_table_with_other_column_names_and_old_file_keys_works_through_columns_and_defaults()
+    {
+        var ldir = Path.Combine(Path.GetTempPath(), $"shape-att-legacy-{Guid.NewGuid():N}");
+        var lfile = Path.Combine(Path.GetTempPath(), $"shape-att-legacy-{Guid.NewGuid():N}.db");
+        Directory.CreateDirectory(ldir);
+        try
+        {
+            var dbConfig = new DatabaseConfig { Driver = "sqlite", ConnectionString = $"Data Source={lfile}" };
+            using var ldb = new Database(dbConfig);
+            ldb.Exec("CREATE TABLE issues (id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id INTEGER NOT NULL, title TEXT NOT NULL)", new());
+            ldb.Exec("CREATE TABLE issue_attachments (id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id INTEGER NOT NULL, owner_id INTEGER NOT NULL, " +
+                     "file_name TEXT NOT NULL, mime_type TEXT NULL, size_bytes INTEGER NOT NULL DEFAULT 0, posted_at TEXT NOT NULL, storage_path TEXT NULL, sha256 TEXT NULL)", new());
+            ldb.Exec("INSERT INTO issues (owner_id, title) VALUES (1, 'mine')", new());
+            var oldKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();   // 32 hex, no extension: the tracker's historical format
+            File.WriteAllText(Path.Combine(ldir, oldKey), "legacy bytes");
+            ldb.Exec("INSERT INTO issue_attachments (issue_id, owner_id, file_name, mime_type, size_bytes, posted_at, storage_path, sha256) VALUES " +
+                     "(1, 1, 'old.txt', 'text/plain', 12, '2025-01-01 00:00:00', @k, NULL), (1, 1, 'imported.doc', NULL, 5, '2025-01-01 00:00:00', NULL, NULL)", new() { ["k"] = oldKey });
+            var cfg = ShapeApp.FromTypes(new[] { typeof(LgIssue), typeof(LgAttachment) }, new ShapeConfig
+            {
+                Db = dbConfig, Scopes = Scopes,
+                Access = new Dictionary<string, List<string>>(StringComparer.Ordinal) { ["issues"] = new() { "user", "admin" }, ["issue_attachments"] = new() { "user", "admin" } }
+            });
+            var exec = new BatchExecutor(ldb, new MaskRegistry(cfg.Masks), new ValidatorRegistry(), null, Scopes);
+            var svc = new AttachmentService(new UploadManager(new()
+            {
+                ["issue_files"] = new UploadEntry
+                {
+                    Storage = new() { Driver = "local", Path = ldir }, Roles = new() { "user", "admin" }, MaxSize = 1024 * 1024,
+                    Attachments = new AttachmentsConfig
+                    {
+                        Table = "issue_attachments", Fields = new() { "issue_id" }, Parents = new() { ["issue_id"] = "issues" },
+                        Columns = new() { ["file_key"] = "storage_path", ["filename"] = "file_name" },
+                        Defaults = new() { ["posted_at"] = new Func<Dictionary<string, object?>, Dictionary<string, Dictionary<string, object?>>, object?>((a, p) => "2026-12-20 10:00:00") }
+                    }
+                }
+            }), exec);
+            var u1 = Ctx("user", 1);
+            var o = svc.Open("issue_files", 1L, u1);                                            // an old file under its old key is served
+            using (o.Stream)
+            {
+                using var ms = new MemoryStream();
+                o.Stream.CopyTo(ms);
+                Assert.Equal("legacy bytes", Encoding.ASCII.GetString(ms.ToArray()));
+                Assert.Equal("old.txt", o.Filename);
+            }
+            Assert.Equal("NOT_FOUND", Code(() => svc.Open("issue_files", 2L, u1)));             // metadata-only row: 404, not an error
+            Assert.Equal("NOT_FOUND", Code(() => svc.Open("issue_files", 1L, Ctx("user", 2))));  // scopes still apply
+            var n = await svc.UploadAsync("issue_files", Files("new.pdf", Pdf), new Dictionary<string, string> { ["issue_id"] = "1" }, u1);
+            var row = ldb.Run("SELECT file_name, storage_path, posted_at, size_bytes FROM issue_attachments WHERE id = @id", new() { ["id"] = n["id"] }).Rows[0];
+            Assert.Equal("new.pdf", Convert.ToString(row[0]));
+            Assert.True(File.Exists(Path.Combine(ldir, Convert.ToString(row[1])!)));
+            Assert.Equal("2026-12-20 10:00:00", Convert.ToString(row[2]));
+            Assert.Equal(Pdf.Length, Convert.ToInt32(row[3]));
+            svc.Delete("issue_files", Convert.ToInt64(n["id"]), u1);
+            svc.Delete("issue_files", 2L, u1);                                                  // deleting a row without a file works
+            Assert.True(File.Exists(Path.Combine(ldir, oldKey)));                               // the old file is untouched
+            var bad = new AttachmentService(new UploadManager(new()
+            {
+                ["x"] = new UploadEntry { Storage = new() { Driver = "local", Path = ldir }, Attachments = new AttachmentsConfig { Table = "issue_attachments", Columns = new() { ["sha256"] = "a;b" } } }
+            }), exec);
+            Assert.Equal("UPLOAD_CONFIG_ERROR", Code(() => bad.Delete("x", 1L, u1)));            // column names are validated
+        }
+        finally
+        {
+            try { Directory.Delete(ldir, true); } catch { }
+            try { File.Delete(lfile); } catch { }
+        }
     }
 
     [Fact]
