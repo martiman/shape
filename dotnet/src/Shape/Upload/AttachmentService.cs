@@ -54,7 +54,7 @@ public sealed class AttachmentService
 
         var parents = AssertParents(cfg, data, authContext);
         AssertAccess("write", cfg, parents, authContext);
-        return await Persist(name, cfg, data, () => _uploads.HandleAsync(name, files, authContext), authContext);
+        return await Persist(name, cfg, data, () => _uploads.HandleAsync(name, files, authContext), authContext, parents);
     }
 
     /// <summary>
@@ -76,7 +76,7 @@ public sealed class AttachmentService
         var parents = AssertParents(cfg, data, authContext);
         AssertAccess("write", cfg, parents, authContext);
         return await Persist(name, cfg, data,
-            () => Task.FromResult(_uploads.StoreBytes(name, bytes, filename, authContext)), authContext);
+            () => Task.FromResult(_uploads.StoreBytes(name, bytes, filename, authContext)), authContext, parents);
     }
 
     private Dictionary<string, Dictionary<string, object?>> AssertParents(Resolved cfg, Dictionary<string, object?> data, Dictionary<string, object?> authContext)
@@ -126,7 +126,8 @@ public sealed class AttachmentService
         Resolved cfg,
         Dictionary<string, object?> data,
         Func<Task<Dictionary<string, object?>>> store,
-        Dictionary<string, object?> authContext)
+        Dictionary<string, object?> authContext,
+        Dictionary<string, Dictionary<string, object?>>? parents = null)
     {
         var stored = await store();
         var storage = _uploads.StorageFor(name);
@@ -169,6 +170,7 @@ public sealed class AttachmentService
         };
         foreach (var field in cfg.Fields)
             if (data.TryGetValue(field, out var fv)) response[field] = fv;
+        Fire(cfg.OnAttached, name, response, parents ?? new(), authContext);
         return response;
     }
 
@@ -198,7 +200,8 @@ public sealed class AttachmentService
         var cfg = Config(name);
         _uploads.Authorize(name, authContext);
         var row = FindRow(cfg.Table, id, authContext);
-        AssertAccess("delete", cfg, ParentsOfRow(cfg, row, authContext), authContext);
+        var parents = ParentsOfRow(cfg, row, authContext);
+        AssertAccess("delete", cfg, parents, authContext);
         var outcome = _executor.ExecuteMutations(
             new List<Dictionary<string, object?>>
             {
@@ -212,13 +215,31 @@ public sealed class AttachmentService
             useTransaction: true);
         var res = ((List<Dictionary<string, object?>>)outcome["results"]!)[0];
         if (Convert.ToInt32(res["affected"]) > 0)
+        {
             _uploads.StorageFor(name).Delete(Convert.ToString(row["file_key"])!);
+            var desc = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["id"] = row["id"], ["filename"] = Convert.ToString(row["filename"]), ["size"] = Convert.ToInt64(row["size_bytes"]),
+                ["mime_type"] = Convert.ToString(row["mime_type"]), ["sha256"] = Convert.ToString(row["sha256"])
+            };
+            foreach (var f in cfg.Fields) if (row.TryGetValue(f, out var fv)) desc[f] = fv;
+            Fire(cfg.OnDeleted, name, desc, parents, authContext);
+        }
+    }
+
+    private static void Fire(Action<AttachmentEvent>? hook, string name, Dictionary<string, object?> attachment,
+        Dictionary<string, Dictionary<string, object?>> parents, Dictionary<string, object?> authContext)
+    {
+        if (hook == null) return;
+        try { hook(new AttachmentEvent(name, attachment, parents, authContext)); }
+        catch (Exception e) { Console.Error.WriteLine($"attachments '{name}' hook failed: {e.Message}"); }   // the file operation already succeeded
     }
 
     // ── Internals ─────────────────────────────────────────────────────
 
     private sealed record Resolved(string Table, List<string> Fields, Dictionary<string, string> Parents,
-        Func<string, Dictionary<string, Dictionary<string, object?>>, Dictionary<string, object?>, bool>? Access);
+        Func<string, Dictionary<string, Dictionary<string, object?>>, Dictionary<string, object?>, bool>? Access,
+        Action<AttachmentEvent>? OnAttached, Action<AttachmentEvent>? OnDeleted);
 
     private Resolved Config(string name)
     {
@@ -238,7 +259,7 @@ public sealed class AttachmentService
         var fields = new List<string>(att.Fields);
         foreach (var field in att.Parents.Keys)
             if (!fields.Contains(field)) fields.Add(field);
-        return new Resolved(att.Table, fields, new Dictionary<string, string>(att.Parents), att.Access);
+        return new Resolved(att.Table, fields, new Dictionary<string, string>(att.Parents), att.Access, att.OnAttached, att.OnDeleted);
     }
 
     /// <summary>Read one attachment row through the table's scoped <c>.get</c> mask.</summary>

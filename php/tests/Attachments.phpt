@@ -183,6 +183,38 @@ $svc->delete('case_files', (int)$ro['id'], $u1);
 $svc->delete('case_files', (int)$hid['id'], $u1);
 Assert::count(0, glob($dir . '/*.pdf'));
 
+// ── file-name rules (allowed / denied extensions, double extension, extension vs content, size per type) + hooks ──
+$events = [];
+$strict = new AttachmentService(new UploadManager(['case_files' => [
+    'storage' => ['driver' => 'local', 'path' => $dir], 'roles' => ['user', 'admin'], 'max_size' => 1024 * 1024,
+    'allowed_extensions' => ['pdf', 'png', 'ZIP'], 'denied_extensions' => ['svg'], 'max_size_by_extension' => ['png' => 20],
+    'attachments' => ['table' => 'case_files', 'fields' => ['case_id'], 'parents' => ['case_id' => 'cases'],
+        'on_attached' => static function (array $e) use (&$events): void { $events[] = ['attached', $e['attachment']['filename'], $e['attachment']['case_id'], $e['parents']['case_id']['title'], $e['auth']['id']]; },
+        'on_deleted' => static function (array $e) use (&$events): void { $events[] = ['deleted', $e['attachment']['filename'], $e['attachment']['id'], $e['upload']]; throw new RuntimeException('hook failure is not fatal'); }],
+]]), $executor);
+$storedCount = static fn(): int => count(array_filter(glob($dir . '/*') ?: [], static fn($f) => !str_starts_with(basename($f), 'in-')));
+$stored = $storedCount();
+$bad = static fn(string $name, ?string $bytes = null) => $catch(fn() => $strict->upload('case_files', $file($name, $bytes ?? $pdf), ['case_id' => '1'], $u1));
+Assert::same('UPLOAD_VALIDATION_ERROR', $bad('run.exe'));                 // not in the allowlist
+Assert::same('UPLOAD_VALIDATION_ERROR', $bad('noextension'));
+Assert::same('UPLOAD_VALIDATION_ERROR', $bad('x.php.pdf'));               // double extension: php in the middle
+Assert::same('UPLOAD_VALIDATION_ERROR', $bad('x.pdf.php'));
+Assert::same('UPLOAD_VALIDATION_ERROR', $bad('x.svg.pdf'));               // denied_extensions work in any position
+Assert::same('UPLOAD_VALIDATION_ERROR', $bad('x.PHP.PDF'));               // case-insensitive
+Assert::same('UPLOAD_VALIDATION_ERROR', $bad('x.png'));                   // PDF content, .png name; (also over the 20-byte png limit)
+Assert::same('UPLOAD_VALIDATION_ERROR', $bad('picture.pdf', "just text\n"));   // name says pdf, content is not
+Assert::same($stored, $storedCount());                                    // every refusal left nothing behind
+Assert::same([], $events);
+$okFile = $strict->upload('case_files', $file('Report.v2.FINAL.PDF', $pdf), ['case_id' => '1'], $u1);   // dots in the name are fine, extension case-insensitive
+Assert::same([['attached', 'Report.v2.FINAL.PDF', 1, 'mine', 1]], $events);
+$strict->delete('case_files', (int)$okFile['id'], $u1);                   // the failing hook is logged, the delete stands
+Assert::same(['deleted', 'Report.v2.FINAL.PDF', (int)$okFile['id'], 'case_files'], $events[1]);
+Assert::same('NOT_FOUND', $catch(fn() => $strict->open('case_files', (int)$okFile['id'], $u1)));
+Assert::count(0, glob($dir . '/*.pdf'));
+// without any extension option nothing changes for existing apps (x.php.pdf is accepted: the stored key never uses the client name)
+$legacyOk = $svc->upload('case_files', $file('x.php.pdf', $pdf), ['case_id' => '1'], $u1);
+$svc->delete('case_files', (int)$legacyOk['id'], $u1);
+
 array_map('unlink', glob($dir . '/*') ?: []);
 @rmdir($dir);
 echo "OK\n";

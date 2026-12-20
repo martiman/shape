@@ -24,8 +24,16 @@ use ShapeRuntime\Core\ApiException;
  *           'max_size'    => 10485760,                 // 10MB
  *           'mime_types'  => ['image/jpeg', 'image/png'],
  *           'description' => 'Upload a book cover image.',
+ *           // Optional file-name rules (checked against the CLIENT name AND the detected content):
+ *           'allowed_extensions'    => ['png', 'jpg', 'pdf', 'zip'],   // lower case, no dot; anything else is refused
+ *           'denied_extensions'     => ['svg'],                        // refused in ANY position (x.svg.png too)
+ *           'max_size_by_extension' => ['png' => 2 * 1024 * 1024],     // overrides max_size for that type
  *       ],
  *   ],
+ *
+ * With `allowed_extensions` or `denied_extensions` set, a built-in list of executable / server-side / script extensions
+ * (php, phtml, phar, exe, sh, js, html, …) is refused in EVERY dot-separated part of the name, so `x.php.jpg` is rejected;
+ * and for images and PDF the extension must match the detected content (a `.jpg` that is a PDF is refused).
  *
  * The wire route is `POST /api.php/upload/<name>` with a multipart body
  * containing a single `file` field. Auth flows through ShapeRouter's
@@ -266,11 +274,17 @@ final class UploadManager
             throw new ApiException('UPLOAD_VALIDATION_ERROR', 'Uploaded file is empty.', 400);
         }
 
+        $ext = $this->checkFileName((string)$file['name'], $entry);
+
         // SECURITY-REVIEW M5: apply a default cap when the endpoint sets none,
         // so an unbounded upload can't be read into memory at store time.
         $maxSize = isset($entry['max_size']) && (int)$entry['max_size'] > 0
             ? (int)$entry['max_size']
             : self::DEFAULT_MAX_UPLOAD_BYTES;
+        $perType = is_array($entry['max_size_by_extension'] ?? null) ? $entry['max_size_by_extension'] : [];
+        if ($ext !== '' && isset($perType[$ext]) && (int)$perType[$ext] > 0) {
+            $maxSize = (int)$perType[$ext];   // limit per file type overrides the endpoint default
+        }
         if ($file['size'] > $maxSize) {
             $sizeKb = (int)ceil($file['size'] / 1024);
             $maxKb  = (int)ceil($maxSize / 1024);
@@ -307,7 +321,59 @@ final class UploadManager
             }
         }
 
+        $this->checkExtensionMatchesContent($ext, $detected, $entry);
+
         return $detected;
+    }
+
+    /** Extensions refused in any position when the endpoint uses an extension list (executable, server-side, active content). */
+    private const DANGEROUS_EXTENSIONS = ['php', 'php3', 'php4', 'php5', 'php7', 'php8', 'phtml', 'pht', 'phps', 'phar', 'cgi', 'pl', 'py', 'rb', 'sh', 'bash',
+        'asp', 'aspx', 'jsp', 'jspx', 'exe', 'dll', 'bat', 'cmd', 'com', 'msi', 'scr', 'vbs', 'ps1', 'js', 'mjs', 'htm', 'html', 'xhtml', 'htaccess', 'htpasswd', 'jar'];
+    /** Extensions whose content type is known exactly: the detected content must agree. */
+    private const MEDIA_EXTENSIONS = ['png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'gif' => 'image/gif', 'webp' => 'image/webp', 'pdf' => 'application/pdf'];
+
+    /**
+     * File-name rules of the endpoint. Returns the last extension (lower case, '' when none).
+     *
+     * @param array<string, mixed> $entry
+     */
+    private function checkFileName(string $name, array $entry): string
+    {
+        $allowed = array_values(array_map(static fn($e) => strtolower(ltrim((string)$e, '.')), (array)($entry['allowed_extensions'] ?? [])));
+        $denied = array_values(array_map(static fn($e) => strtolower(ltrim((string)$e, '.')), (array)($entry['denied_extensions'] ?? [])));
+        $parts = explode('.', strtolower(basename(str_replace('\\', '/', $name))));
+        $ext = count($parts) > 1 ? (string)end($parts) : '';
+        if ($allowed === [] && $denied === []) {
+            return $ext;
+        }
+        $refuse = static fn(string $msg, string $hint) => new ApiException('UPLOAD_VALIDATION_ERROR', $msg, 400, null, ['hint' => $hint]);
+        $blocked = array_merge(self::DANGEROUS_EXTENSIONS, $denied);
+        foreach (array_slice($parts, 1) as $part) {
+            if ($part !== '' && in_array($part, $blocked, true)) {
+                throw $refuse("File type '.{$part}' is not allowed (checked in every part of the name).", 'Rename the file so that no part of the name is an executable or script extension.');
+            }
+        }
+        if ($allowed !== [] && !in_array($ext, $allowed, true)) {
+            throw $refuse($ext === '' ? 'A file without an extension is not allowed.' : "File type '.{$ext}' is not allowed.", 'Allowed: ' . implode(', ', $allowed) . '.');
+        }
+        return $ext;
+    }
+
+    /** @param array<string, mixed> $entry */
+    private function checkExtensionMatchesContent(string $ext, string $detected, array $entry): void
+    {
+        if (empty($entry['allowed_extensions'])) {
+            return;
+        }
+        if (isset(self::MEDIA_EXTENSIONS[$ext]) && self::MEDIA_EXTENSIONS[$ext] !== $detected) {
+            throw new ApiException(
+                'UPLOAD_VALIDATION_ERROR',
+                "The content is '{$detected}' but the name says '.{$ext}'.",
+                400,
+                null,
+                ['hint' => 'The type is detected from the file contents; rename the file to match what it really is.']
+            );
+        }
     }
 
     /**

@@ -79,7 +79,7 @@ public sealed class UploadManager
 
     private static Dictionary<string, object?> Store(UploadEntry entry, byte[] bytes, string filename, string clientContentType)
     {
-        var detectedMime = ValidateFile(clientContentType, bytes, entry);
+        var detectedMime = ValidateFile(filename, clientContentType, bytes, entry);
 
         // SECURITY-REVIEW M6: the stored extension is derived from the detected
         // MIME, not the client filename — a PNG-content file named "x.html"
@@ -203,15 +203,50 @@ public sealed class UploadManager
         return ms.ToArray();
     }
 
-    private static string ValidateFile(string clientContentType, byte[] bytes, UploadEntry entry)
+    private static readonly HashSet<string> DangerousExtensions = new(StringComparer.Ordinal)
+    {
+        "php", "php3", "php4", "php5", "php7", "php8", "phtml", "pht", "phps", "phar", "cgi", "pl", "py", "rb", "sh", "bash",
+        "asp", "aspx", "jsp", "jspx", "exe", "dll", "bat", "cmd", "com", "msi", "scr", "vbs", "ps1", "js", "mjs", "htm", "html", "xhtml", "htaccess", "htpasswd", "jar"
+    };
+    private static readonly Dictionary<string, string> MediaExtensions = new(StringComparer.Ordinal)
+    {
+        ["png"] = "image/png", ["jpg"] = "image/jpeg", ["jpeg"] = "image/jpeg", ["gif"] = "image/gif", ["webp"] = "image/webp", ["pdf"] = "application/pdf"
+    };
+
+    /// <summary>File-name rules of the endpoint; returns the last extension (lower case, "" when none).</summary>
+    private static string CheckFileName(string filename, UploadEntry entry)
+    {
+        var allowed = (entry.AllowedExtensions ?? new()).Select(e => e.TrimStart('.').ToLowerInvariant()).ToList();
+        var denied = (entry.DeniedExtensions ?? new()).Select(e => e.TrimStart('.').ToLowerInvariant()).ToList();
+        var name = filename.Replace('\\', '/');
+        name = name[(name.LastIndexOf('/') + 1)..].ToLowerInvariant();
+        var parts = name.Split('.');
+        var ext = parts.Length > 1 ? parts[^1] : "";
+        if (allowed.Count == 0 && denied.Count == 0) return ext;
+        static ApiException Refuse(string msg, string hint) =>
+            new("UPLOAD_VALIDATION_ERROR", msg, 400, null, new Dictionary<string, object?> { ["hint"] = hint });
+        foreach (var part in parts.Skip(1))
+            if (part.Length > 0 && (DangerousExtensions.Contains(part) || denied.Contains(part)))
+                throw Refuse($"File type '.{part}' is not allowed (checked in every part of the name).", "Rename the file so that no part of the name is an executable or script extension.");
+        if (allowed.Count > 0 && !allowed.Contains(ext))
+            throw Refuse(ext.Length == 0 ? "A file without an extension is not allowed." : $"File type '.{ext}' is not allowed.", "Allowed: " + string.Join(", ", allowed) + ".");
+        return ext;
+    }
+
+    private static string ValidateFile(string filename, string clientContentType, byte[] bytes, UploadEntry entry)
     {
         if (bytes.Length == 0)
             throw new ApiException("UPLOAD_VALIDATION_ERROR", "Uploaded file is empty.", 400);
 
-        if (entry.MaxSize > 0 && bytes.LongLength > entry.MaxSize)
+        var ext = CheckFileName(filename, entry);
+        var maxSize = entry.MaxSize;
+        if (ext.Length > 0 && entry.MaxSizeByExtension != null && entry.MaxSizeByExtension.TryGetValue(ext, out var perType) && perType > 0)
+            maxSize = perType;   // limit per file type overrides the endpoint default
+
+        if (maxSize > 0 && bytes.LongLength > maxSize)
         {
             var sizeKb = (bytes.LongLength + 1023) / 1024;
-            var maxKb = (entry.MaxSize + 1023) / 1024;
+            var maxKb = (maxSize + 1023) / 1024;
             throw new ApiException(
                 "UPLOAD_VALIDATION_ERROR",
                 $"File too large: {sizeKb} KB exceeds limit of {maxKb} KB.",
@@ -219,7 +254,7 @@ public sealed class UploadManager
                 null,
                 new Dictionary<string, object?>
                 {
-                    ["expected"] = new Dictionary<string, object?> { ["max_size"] = entry.MaxSize + " bytes" },
+                    ["expected"] = new Dictionary<string, object?> { ["max_size"] = maxSize + " bytes" },
                     ["hint"] = "Compress or resize the file, or ask the admin to raise the limit on this endpoint."
                 });
         }
@@ -246,6 +281,19 @@ public sealed class UploadManager
                     ["expected"] = new Dictionary<string, object?> { ["mime_type"] = "one of: " + string.Join(", ", allowed) },
                     ["hint"] = "The mime type is detected from file contents, not the client header — relabeling the client request will not help."
                 });
+        }
+
+        // With an extension allow-list, a name that claims an image / PDF must be backed by that content (proven by magic bytes).
+        if (entry.AllowedExtensions is { Count: > 0 } && MediaExtensions.TryGetValue(ext, out var expected))
+        {
+            var content = sniffed ?? "application/octet-stream";
+            if (content != expected)
+                throw new ApiException(
+                    "UPLOAD_VALIDATION_ERROR",
+                    $"The content is '{content}' but the name says '.{ext}'.",
+                    400,
+                    null,
+                    new Dictionary<string, object?> { ["hint"] = "The type is detected from the file contents; rename the file to match what it really is." });
         }
 
         return detected;

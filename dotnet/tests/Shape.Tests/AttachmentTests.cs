@@ -186,6 +186,47 @@ public sealed class AttachmentTests : IDisposable
     }
 
     [Fact]
+    public async Task File_name_rules_refuse_double_extensions_and_mismatching_content_and_hooks_fire()
+    {
+        var events = new List<string>();
+        var strict = new AttachmentService(new UploadManager(new()
+        {
+            ["case_files"] = new UploadEntry
+            {
+                Storage = new() { Driver = "local", Path = _dir }, Roles = new() { "user", "admin" }, MaxSize = 1024 * 1024,
+                AllowedExtensions = new() { "pdf", "png", "ZIP" }, DeniedExtensions = new() { "svg" }, MaxSizeByExtension = new() { ["png"] = 20 },
+                Attachments = new AttachmentsConfig
+                {
+                    Table = "case_files", Fields = new() { "case_id" }, Parents = new() { ["case_id"] = "cases" },
+                    OnAttached = e => events.Add($"attached|{e.Attachment["filename"]}|{e.Attachment["case_id"]}|{e.Parents["case_id"]["title"]}|{e.Auth["id"]}"),
+                    OnDeleted = e => { events.Add($"deleted|{e.Attachment["filename"]}|{e.Attachment["id"]}|{e.Upload}"); throw new InvalidOperationException("hook failure is not fatal"); }
+                }
+            }
+        }), _executor);
+        var u1 = Ctx("user", 1);
+        Task<string> Bad(string name, byte[]? bytes = null) => CodeAsync(() => strict.UploadAsync("case_files", Files(name, bytes ?? Pdf), Form("1"), u1));
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("run.exe"));                        // not in the allowlist
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("noextension"));
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("x.php.pdf"));                      // double extension
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("x.pdf.php"));
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("x.svg.pdf"));                      // denied in any position
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("x.PHP.PDF"));                      // case-insensitive
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("x.png"));                          // PDF content under a .png name (and over its 20-byte limit)
+        Assert.Equal("UPLOAD_VALIDATION_ERROR", await Bad("picture.pdf", Encoding.ASCII.GetBytes("just text\n")));
+        Assert.Equal(0, StoredCount());                                                       // every refusal left nothing behind
+        Assert.Empty(events);
+        var ok = await strict.UploadAsync("case_files", Files("Report.v2.FINAL.PDF", Pdf), Form("1"), u1);
+        Assert.Equal(new[] { "attached|Report.v2.FINAL.PDF|1|mine|1" }, events.ToArray());
+        strict.Delete("case_files", Convert.ToInt64(ok["id"]), u1);                           // the throwing hook does not undo the delete
+        Assert.Equal($"deleted|Report.v2.FINAL.PDF|{ok["id"]}|case_files", events[1]);
+        Assert.Equal("NOT_FOUND", Code(() => strict.Open("case_files", Convert.ToInt64(ok["id"]), u1)));
+        Assert.Equal(0, StoredCount());
+        // no extension option: unchanged for existing apps (x.php.pdf accepted, the stored key never uses the client name)
+        var legacy = await _svc.UploadAsync("case_files", Files("x.php.pdf", Pdf), Form("1"), u1);
+        _svc.Delete("case_files", Convert.ToInt64(legacy["id"]), u1);
+    }
+
+    [Fact]
     public async Task Upload_creates_row_without_url_and_owner_reads_bytes_back()
     {
         var r = await _svc.UploadAsync("case_files", Files("../../etc/passwd\".pdf", Pdf), Form("1"), Ctx("user", 1));

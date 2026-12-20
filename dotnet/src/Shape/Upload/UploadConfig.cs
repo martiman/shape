@@ -19,6 +19,19 @@ public sealed class UploadEntry
     /// <summary>Allowed mime types (detected from file content, not the client header). Empty/null = any.</summary>
     public List<string>? MimeTypes { get; set; }
 
+    /// <summary>
+    /// Allowed file-name extensions (lower case, no dot). Anything else is refused. With this or <see cref="DeniedExtensions"/> set,
+    /// executable / server-side / script extensions are refused in EVERY dot-separated part of the name (<c>x.php.jpg</c>), and
+    /// for images and PDF the extension must match the detected content.
+    /// </summary>
+    public List<string>? AllowedExtensions { get; set; }
+
+    /// <summary>Extensions refused in any position of the name.</summary>
+    public List<string>? DeniedExtensions { get; set; }
+
+    /// <summary>Size limit per extension (bytes); overrides <see cref="MaxSize"/> for that type.</summary>
+    public Dictionary<string, long>? MaxSizeByExtension { get; set; }
+
     /// <summary>Description shown in manifest output.</summary>
     public string? Description { get; set; }
 
@@ -52,7 +65,21 @@ public sealed class AttachmentsConfig
     /// Runs after the parent was found visible and before anything is stored.
     /// </summary>
     public Func<string, Dictionary<string, Dictionary<string, object?>>, Dictionary<string, object?>, bool>? Access { get; set; }
+
+    /// <summary>
+    /// Called AFTER an attachment was stored (<see cref="OnAttached"/>) or removed (<see cref="OnDeleted"/>) so the app can write its own
+    /// history / audit entry. A hook that throws is swallowed and does not undo or fail the operation.
+    /// </summary>
+    public Action<AttachmentEvent>? OnAttached { get; set; }
+    public Action<AttachmentEvent>? OnDeleted { get; set; }
 }
+
+/// <summary>Event passed to the attachment hooks: upload name, the attachment (id, filename, mime_type, size, sha256 + declared fields), the parent rows by field and the auth context.</summary>
+public sealed record AttachmentEvent(
+    string Upload,
+    Dictionary<string, object?> Attachment,
+    Dictionary<string, Dictionary<string, object?>> Parents,
+    Dictionary<string, object?> Auth);
 
 public sealed class StorageConfig
 {

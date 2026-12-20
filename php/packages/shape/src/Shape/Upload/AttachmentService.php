@@ -24,6 +24,8 @@ use ShapeRuntime\Core\BatchExecutor;
  *           'fields'  => ['case_id'],           // form fields copied into the row
  *           'parents' => ['case_id' => 'cases'], // optional: caller must be able to read cases.get(case_id)
  *           'access'  => fn(string $action, array $parents, array $auth): bool => ...,   // optional, see below
+ *           'on_attached' => fn(array $event): void => ...,   // optional hooks, see below
+ *           'on_deleted'  => fn(array $event): void => ...,
  *       ],
  *   ],
  *
@@ -37,6 +39,10 @@ use ShapeRuntime\Core\BatchExecutor;
  * `(string $action, array $parents, array $authContext): bool`: `$action` is `read` (download), `write` (upload) or `delete`,
  * `$parents` maps each declared parent field to the parent row as the caller sees it. `false` = refused (403; for `read` 404,
  * so the file's existence is not revealed). It runs after the parent was found visible and BEFORE anything is stored.
+ *
+ * Hooks (`on_attached`, `on_deleted`): called AFTER the row (and file) was stored / removed, with
+ * `['upload' => name, 'attachment' => ['id','filename','mime_type','size','sha256', <fields>], 'parents' => [field => row], 'auth' => authContext]`,
+ * so the app can write its own history / audit entry. A hook that throws is logged (`error_log`) and does not undo or fail the operation.
  *
  * Every database step goes through BatchExecutor, so scopes, tenancy, access
  * roles, validators and the audit log apply exactly as for a normal mutation.
@@ -82,7 +88,7 @@ final class AttachmentService
         $parents = $this->assertParents($cfg, $data, $authContext);
         $this->assertAccess('write', $cfg, $parents, $authContext);
 
-        return $this->persist($name, $cfg, $data, fn() => $this->uploads->handle($name, $files, $authContext), $authContext);
+        return $this->persist($name, $cfg, $data, fn() => $this->uploads->handle($name, $files, $authContext), $authContext, $parents);
     }
 
     /**
@@ -100,7 +106,7 @@ final class AttachmentService
         $data = array_intersect_key($fields, array_flip($cfg['fields']));
         $parents = $this->assertParents($cfg, $data, $authContext);
         $this->assertAccess('write', $cfg, $parents, $authContext);
-        return $this->persist($name, $cfg, $data, fn() => $this->uploads->storeBytes($name, $bytes, $filename, $authContext), $authContext);
+        return $this->persist($name, $cfg, $data, fn() => $this->uploads->storeBytes($name, $bytes, $filename, $authContext), $authContext, $parents);
     }
 
     /**
@@ -109,7 +115,7 @@ final class AttachmentService
      * @param array<string, mixed> $authContext
      * @return array<string, mixed>
      */
-    private function persist(string $name, array $cfg, array $data, \Closure $store, array $authContext): array
+    private function persist(string $name, array $cfg, array $data, \Closure $store, array $authContext, array $parents = []): array
     {
         $stored = $store();
         $storage = $this->uploads->storageFor($name);
@@ -133,13 +139,15 @@ final class AttachmentService
             throw $e;
         }
 
-        return [
+        $out = [
             'id'        => $res['new_id'] ?? $res['id'] ?? null,
             'filename'  => $row['filename'],
             'size'      => $stored['size'],
             'mime_type' => $stored['mime_type'],
             'sha256'    => $stored['sha256'],
         ] + array_intersect_key($data, array_flip($cfg['fields']));
+        $this->fire($cfg['on_attached'], $name, $out, $parents, $authContext);
+        return $out;
     }
 
     /**
@@ -178,7 +186,8 @@ final class AttachmentService
         $cfg = $this->config($name);
         $this->uploads->authorize($name, $authContext);
         $row = $this->findRow($cfg['table'], $id, $authContext);
-        $this->assertAccess('delete', $cfg, $this->parentsOfRow($cfg, $row, $authContext), $authContext);
+        $parents = $this->parentsOfRow($cfg, $row, $authContext);
+        $this->assertAccess('delete', $cfg, $parents, $authContext);
         $res = $this->executor->executeMutations(
             [['ref' => 'attachment', 'table' => $cfg['table'], 'action' => 'delete', 'filter' => ['id' => $row['id']]]],
             $authContext,
@@ -186,12 +195,33 @@ final class AttachmentService
         )['results'][0] ?? [];
         if ((int)($res['affected'] ?? 0) > 0) {
             $this->uploads->storageFor($name)->delete((string)$row['file_key']);
+            $desc = ['id' => $row['id'], 'filename' => (string)$row['filename'], 'size' => (int)$row['size_bytes'], 'mime_type' => (string)$row['mime_type'], 'sha256' => (string)$row['sha256']]
+                + array_intersect_key($row, array_flip($cfg['fields']));
+            $this->fire($cfg['on_deleted'], $name, $desc, $parents, $authContext);
+        }
+    }
+
+    /**
+     * @param ?callable $hook
+     * @param array<string, mixed> $attachment
+     * @param array<string, array<string, mixed>> $parents
+     * @param array<string, mixed> $authContext
+     */
+    private function fire(?callable $hook, string $name, array $attachment, array $parents, array $authContext): void
+    {
+        if ($hook === null) {
+            return;
+        }
+        try {
+            $hook(['upload' => $name, 'attachment' => $attachment, 'parents' => $parents, 'auth' => $authContext]);
+        } catch (\Throwable $e) {
+            error_log("attachments '{$name}' hook failed: " . $e->getMessage());   // the file operation already succeeded
         }
     }
 
     // ── Internals ─────────────────────────────────────────────────────
 
-    /** @return array{table:string, fields:list<string>, parents:array<string,string>, access:?callable} */
+    /** @return array{table:string, fields:list<string>, parents:array<string,string>, access:?callable, on_attached:?callable, on_deleted:?callable} */
     private function config(string $name): array
     {
         $entry = $this->uploads->entry($name);
@@ -218,7 +248,8 @@ final class AttachmentService
             }
         }
         $access = isset($att['access']) && is_callable($att['access']) ? $att['access'] : null;
-        return ['table' => $table, 'fields' => $fields, 'parents' => $parents, 'access' => $access];
+        $hook = static fn(string $k): ?callable => isset($att[$k]) && is_callable($att[$k]) ? $att[$k] : null;
+        return ['table' => $table, 'fields' => $fields, 'parents' => $parents, 'access' => $access, 'on_attached' => $hook('on_attached'), 'on_deleted' => $hook('on_deleted')];
     }
 
     /**
@@ -239,7 +270,7 @@ final class AttachmentService
     /**
      * Authorise the parent rows BEFORE storing anything.
      *
-     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable} $cfg
+     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable, on_attached:?callable, on_deleted:?callable} $cfg
      * @param array<string, mixed> $data
      * @param array<string, mixed> $authContext
      * @return array<string, array<string, mixed>> parent rows by form field
@@ -263,7 +294,7 @@ final class AttachmentService
     }
 
     /**
-     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable} $cfg
+     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable, on_attached:?callable, on_deleted:?callable} $cfg
      * @param array<string, mixed> $row attachment row
      * @param array<string, mixed> $authContext
      * @return array<string, array<string, mixed>>
@@ -282,7 +313,7 @@ final class AttachmentService
     }
 
     /**
-     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable} $cfg
+     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable, on_attached:?callable, on_deleted:?callable} $cfg
      * @param array<string, array<string, mixed>> $parents
      * @param array<string, mixed> $authContext
      */

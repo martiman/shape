@@ -706,7 +706,11 @@ Static URLs are fine for covers and logos, not for a lawyer's case file. Add an 
             'fields'  => ['case_id'],              // form fields copied into the row
             'parents' => ['case_id' => 'cases'],   // optional: caller must be able to read cases.get(case_id)
             'access'  => fn(string $action, array $parents, array $auth): bool => true,   // optional: stricter than "can see the parent" (below)
+            'on_attached' => fn(array $event) => null,   // optional hooks: write your own history / audit entry (below)
+            'on_deleted'  => fn(array $event) => null,
         ],
+        // optional file-name rules (below):
+        'allowed_extensions' => ['pdf', 'png', 'zip'], 'denied_extensions' => ['svg'], 'max_size_by_extension' => ['png' => 2 * 1024 * 1024],
     ],
 ],
 ```
@@ -734,6 +738,8 @@ Guarantees:
 - **404, not 403.** A row the caller may not see answers exactly like a missing one — no existence oracle.
 - **Parent checked first.** With `parents`, the referenced row is read through its scoped `.get` mask *before* anything is stored; uploading to somebody else's case stores nothing.
 - **Stricter than visibility: `access`.** Seeing a parent is not always enough to change it (a project *viewer* may read a ticket but not attach files). `access(action, parents, auth)` is called with `read` (download), `write` (upload) or `delete`, and `parents` = the parent rows by form field as the caller sees them (so the callback can look at the row's project and the caller's role there). `false` answers 403 (`AUTH_FORBIDDEN`) for write/delete and 404 for read; it runs after the parent was found visible and before anything is stored. .NET: `AttachmentsConfig.Access`.
+- **File-name rules.** `allowed_extensions` (lower case, no dot; anything else is refused, as is a file without an extension), `denied_extensions` and `max_size_by_extension` (overrides `max_size` for that type). With an allow- or deny-list a built-in list of executable / server-side / script extensions (php, phtml, phar, exe, sh, js, html, …) is refused in **every** dot-separated part of the name, so `x.php.jpg` and `x.pdf.php` are rejected (case-insensitive), and for images and PDF the extension must agree with the **detected** content (a `.png` that is a PDF is refused). The stored key never uses the client's name, so without these options nothing changes for existing apps. .NET: `UploadEntry.AllowedExtensions` / `DeniedExtensions` / `MaxSizeByExtension`.
+- **Hooks.** `on_attached` / `on_deleted` get `['upload' => name, 'attachment' => ['id','filename','size','mime_type','sha256', <fields>], 'parents' => [field => row], 'auth' => authContext]` after the row and file were stored / removed — e.g. to add an entry to a ticket's history. A hook that throws is logged and does not undo or fail the operation. .NET: `AttachmentsConfig.OnAttached` / `OnDeleted` with an `AttachmentEvent`.
 - **No orphans.** If the insert is refused the stored file is removed; on delete the file goes after the row.
 - **Integrity.** `sha256` is computed from the uploaded bytes and kept in the row (useful for contracts and invoices).
 - Primary keys of the attachment and parent tables are assumed to be named `id`. Reading the table through the normal API (`/api.php/case_files`) lists metadata only; bytes are reachable solely through `/files/`.
