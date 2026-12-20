@@ -215,6 +215,10 @@ public sealed class NotificationsAdvancedTests : IDisposable
         Assert.Contains("two", e[0].Text);
         n.Skip("evt", "bob@x.cz", "pref_off", new() { Row("T-1", 5, "") });
         Assert.Equal("pref_off", Outbox("rule = 'evt' AND status = 'skipped'")[0].SkipReason);
+        n.Push("evt", "carl@x.cz", new() { Row("T-7", 7, "no wait") }, null, 0);   // per-call delay override
+        Assert.Equal(Ts(_now), Outbox("rule = 'evt' AND recipient = 'carl@x.cz'")[0].SendAfter);
+        Assert.Contains(MimeMessage.Build("a@x.cz", "", "b@x.cz", "s", "t", null, "reply@x.cz").Headers, h => h.Key == "Reply-To" && h.Value == "reply@x.cz");
+        Assert.DoesNotContain(MimeMessage.Build("a@x.cz", "", "b@x.cz", "s", "t", null, "bad\r\nBcc: x@x.cz").Headers, h => h.Key == "Reply-To");
         Assert.Throws<ArgumentException>(() => n.Push("nope", "a@x.cz", new() { Row("T-1", 1, "") }));
     }
 

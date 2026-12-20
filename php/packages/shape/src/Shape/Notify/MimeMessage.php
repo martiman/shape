@@ -39,7 +39,7 @@ final class MimeMessage
      * @return array{headers: array<string, string>, body: string} headers (without To/Subject handling by the
      *         caller's transport) and the encoded body
      */
-    public static function build(string $from, string $fromName, string $to, string $subject, string $text, ?string $html): array
+    public static function build(string $from, string $fromName, string $to, string $subject, string $text, ?string $html, ?string $replyTo = null): array
     {
         $from = self::assertAddress($from);
         $to = self::assertAddress($to);
@@ -54,6 +54,9 @@ final class MimeMessage
             'MIME-Version' => '1.0',
             'Auto-Submitted' => 'auto-generated',
         ];
+        if ($replyTo !== null && $replyTo !== '' && filter_var(trim($replyTo), FILTER_VALIDATE_EMAIL) !== false && preg_match('/[\r\n<>,;"]/', $replyTo) !== 1) {
+            $headers['Reply-To'] = trim($replyTo);
+        }
 
         $enc = static fn(string $s): string => rtrim(chunk_split(base64_encode($s), 76, "\r\n"), "\r\n");
         if ($html === null) {

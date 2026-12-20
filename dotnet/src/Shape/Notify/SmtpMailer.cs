@@ -18,7 +18,7 @@ public sealed class SmtpMailer : IMailer
 
     public void Send(string to, string subject, string text, string? html = null)
     {
-        var (headers, body) = MimeMessage.Build(_t.From, _t.FromName, to, subject, text, html);
+        var (headers, body) = MimeMessage.Build(_t.From, _t.FromName, to, subject, text, html, _t.ReplyTo);
         var data = string.Concat(headers.Select(h => $"{h.Key}: {h.Value}\r\n")) + "\r\n" + body + "\r\n";
         data = Regex.Replace(data, "^\\.", "..", RegexOptions.Multiline);   // dot-stuffing
 

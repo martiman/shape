@@ -63,8 +63,8 @@ final class Notifier
      */
     public function __construct(
         private readonly Database $db,
-        private readonly BatchExecutor $executor,
-        private readonly LoginService $login,
+        private readonly ?BatchExecutor $executor,
+        private readonly ?LoginService $login,
         private readonly MailerInterface $mailer,
         private readonly array $config,
         private readonly array $usersConfig = [],
@@ -132,9 +132,10 @@ final class Notifier
      *
      * @param list<array<string, mixed>> $rows the items (one row per change)
      * @param string|null $coalesce value of the coalesce group (e.g. the issue key); default: the first row's `coalesce_key` column value
+     * @param int|null $delaySeconds overrides the rule's `delay_seconds` for this call
      * @return 'queued'|'merged'|'skipped'
      */
-    public function push(string $rule, string $to, array $rows, ?string $coalesce = null): string
+    public function push(string $rule, string $to, array $rows, ?string $coalesce = null, ?int $delaySeconds = null): string
     {
         $cfg = $this->pushRule($rule);
         $to = trim($to);
@@ -144,6 +145,9 @@ final class Notifier
         $col = (string)($cfg['coalesce_key'] ?? '');
         $ckey = $coalesce ?? ($col !== '' ? self::cell($rows[0][$col] ?? null) : '');
         $rows = array_values($rows);
+        if ($delaySeconds !== null) {
+            $cfg['delay_seconds'] = max(0, $delaySeconds);   // per call, e.g. a delay kept in the app's settings
+        }
         return $this->queueGroup($rule, $cfg, ['to' => $to, 'rows' => $rows, 'total' => count($rows), 'more' => 0, 'ckey' => $ckey], false);
     }
 
@@ -438,6 +442,9 @@ final class Notifier
      */
     private function batches(string $name, array $rule): \Generator
     {
+        if ($this->executor === null || $this->login === null) {
+            throw new \LogicException('Rules with a mask need the executor and login service (this Notifier was built for push() only).');
+        }
         $mask = (string)($rule['mask'] ?? '');
         if ($mask === '') {
             throw new \InvalidArgumentException("Rule '{$name}' needs a 'mask'.");

@@ -22,6 +22,7 @@ final class SmtpMailer implements MailerInterface
         private readonly int $timeout = 15,
         /** TLS certificate + host-name verification (ssl/tls modes). Disable only for local development. */
         private readonly bool $verifyPeer = true,
+        private readonly ?string $replyTo = null,
     ) {
     }
 
@@ -52,7 +53,7 @@ final class SmtpMailer implements MailerInterface
 
     public function send(string $to, string $subject, string $text, ?string $html = null): void
     {
-        $m = MimeMessage::build($this->from, $this->fromName, $to, $subject, $text, $html);
+        $m = MimeMessage::build($this->from, $this->fromName, $to, $subject, $text, $html, $this->replyTo);
         $data = '';
         foreach ($m['headers'] as $k => $v) {
             $data .= "{$k}: {$v}\r\n";

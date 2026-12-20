@@ -174,6 +174,11 @@ Assert::same(['2 updates on T-1', 'Comment on T-2'], array_column($e, 'subject')
 Assert::contains('two', $e[0]['text']);
 $pu->skip('evt', 'bob@x.cz', 'pref_off', [['issue' => 'T-1', 'id' => 5]]);
 Assert::same('pref_off', $outbox("rule = 'evt' AND status = 'skipped'")[0]['skip_reason']);
+$pu->push('evt', 'carl@x.cz', [['issue' => 'T-7', 'id' => 7, 'text' => 'no wait']], null, 0);       // per-call delay override
+Assert::same(gmdate('Y-m-d H:i:s', $now), $outbox("rule = 'evt' AND recipient = 'carl@x.cz'")[0]['send_after']);
+$m = Shape\Notify\MimeMessage::build('a@x.cz', '', 'b@x.cz', 's', 't', null, 'reply@x.cz');
+Assert::same('reply@x.cz', $m['headers']['Reply-To']);
+Assert::false(isset(Shape\Notify\MimeMessage::build('a@x.cz', '', 'b@x.cz', 's', 't', null, "bad\r\nBcc: x@x.cz")['headers']['Reply-To']));
 Assert::throws(fn() => $pu->push('nope', 'a@x.cz', [['id' => 1]]), InvalidArgumentException::class);
 
 // ── runner: batch limit, lock, after-response, key-protected cron ────────────────────────────────

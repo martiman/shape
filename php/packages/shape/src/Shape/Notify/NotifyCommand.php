@@ -72,7 +72,7 @@ final class NotifyCommand
         $fromName = (string)($t['from_name'] ?? '');
         return match ($driver) {
             'log' => new LogMailer(),
-            'mail' => new MailFunctionMailer($from, $fromName),
+            'mail' => new MailFunctionMailer($from, $fromName, isset($t['reply_to']) ? (string)$t['reply_to'] : null),
             'smtp' => new SmtpMailer(
                 (string)($t['host'] ?? ''),
                 (int)($t['port'] ?? 587),
@@ -82,7 +82,8 @@ final class NotifyCommand
                 $from,
                 $fromName,
                 (int)($t['timeout'] ?? 15),
-                ($t['verify_peer'] ?? true) !== false
+                ($t['verify_peer'] ?? true) !== false,
+                isset($t['reply_to']) ? (string)$t['reply_to'] : null
             ),
             default => throw new \InvalidArgumentException("Unknown notifications transport driver '{$driver}' (log, mail, smtp)."),
         };

@@ -1133,7 +1133,7 @@ $n->push('comment', 'anna@example.com', [['issue' => 'T-1 Fix export', 'author' 
 $n->skip('comment', 'carl@example.com', 'pref_off');                                                              // leaves a trace instead of silence
 ```
 
-`push` reuses everything above (template, delay, merging into a pending mail of the same recipient + `coalesce_key` value, `repeat_days`, retries, transports); `subject_many` replaces `subject` when the mail holds more than one row. `skip` records a reason code of your choice (extended outbox columns). .NET: `Notifier.Push(rule, to, rows)` / `Notifier.Skip(...)`, `NotificationRule.Push = true`, `SubjectMany`.
+`push` reuses everything above (template, delay, merging into a pending mail of the same recipient + `coalesce_key` value, `repeat_days`, retries, transports); `subject_many` replaces `subject` when the mail holds more than one row; the optional 5th argument overrides `delay_seconds` for one call (a delay kept in the app's settings). A `Notifier` built only for `push` needs no executor / login service (pass `null`). The transport accepts an optional `reply_to` address. `skip` records a reason code of your choice (extended outbox columns). .NET: `Notifier.Push(rule, to, rows)` / `Notifier.Skip(...)`, `NotificationRule.Push = true`, `SubjectMany`.
 
 ### Who is left out, and why (`exclude_actor`, `recipient_filter`, skip reasons)
 

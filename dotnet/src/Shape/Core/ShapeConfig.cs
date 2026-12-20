@@ -212,6 +212,8 @@ public sealed class NotificationTransport
     public string? Pass { get; set; }
     public string From { get; set; } = "";
     public string FromName { get; set; } = "";
+    /// <summary>Optional Reply-To address.</summary>
+    public string? ReplyTo { get; set; }
     public int TimeoutSeconds { get; set; } = 15;
     /// <summary>Verify the server certificate chain and host name (ssl/tls). Disable only for local development.</summary>
     public bool VerifyPeer { get; set; } = true;

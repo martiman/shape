@@ -24,8 +24,8 @@ public sealed class Notifier
     private static readonly Regex Ident = new("^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled);
 
     private readonly Database _db;
-    private readonly BatchExecutor _executor;
-    private readonly LoginService _login;
+    private readonly BatchExecutor? _executor;
+    private readonly LoginService? _login;
     private readonly IMailer _mailer;
     private readonly NotificationsConfig _cfg;
     private readonly string _usersTable;
@@ -39,7 +39,7 @@ public sealed class Notifier
     private sealed record Batch(string To, List<Dictionary<string, object?>> Rows, int Total, int More, string? Skip = null);
     private sealed record Group(string To, List<Dictionary<string, object?>> Rows, int Total, int More, string CKey);
 
-    public Notifier(Database db, BatchExecutor executor, LoginService login, IMailer mailer,
+    public Notifier(Database db, BatchExecutor? executor, LoginService? login, IMailer mailer,
         NotificationsConfig cfg, string usersTable = "users", Func<long>? clock = null)
     {
         _db = db;
@@ -105,9 +105,19 @@ public sealed class Notifier
     /// Declare such rules with <c>Push = true</c> (no mask); set <c>RepeatDays = 0</c> when every event must mail.
     /// Returns "queued" | "merged" | "skipped".
     /// </summary>
-    public string Push(string rule, string to, List<Dictionary<string, object?>> rows, string? coalesce = null)
+    public string Push(string rule, string to, List<Dictionary<string, object?>> rows, string? coalesce = null, int? delaySeconds = null)
     {
         var cfg = PushRule(rule);
+        if (delaySeconds != null)   // per call, e.g. a delay kept in the app's settings
+        {
+            var copy = new NotificationRule
+            {
+                Mask = cfg.Mask, Params = cfg.Params, To = cfg.To, Key = cfg.Key, RepeatDays = cfg.RepeatDays, MaxRows = cfg.MaxRows, Subject = cfg.Subject,
+                Intro = cfg.Intro, Outro = cfg.Outro, Columns = cfg.Columns, Labels = cfg.Labels, On = cfg.On, Send = cfg.Send, SubjectMany = cfg.SubjectMany,
+                Push = cfg.Push, CoalesceKey = cfg.CoalesceKey, ExcludeActor = cfg.ExcludeActor, RecipientFilter = cfg.RecipientFilter, DelaySeconds = Math.Max(0, delaySeconds.Value)
+            };
+            cfg = copy;
+        }
         to = to.Trim();
         if (rows.Count == 0 || !MimeMessage.IsEmail(to)) return "skipped";
         var ckey = coalesce ?? (string.IsNullOrEmpty(cfg.CoalesceKey) ? "" : Cell(rows[0].GetValueOrDefault(cfg.CoalesceKey)));
@@ -324,6 +334,8 @@ public sealed class Notifier
 
     private IEnumerable<Batch> Batches(string name, NotificationRule rule)
     {
+        if (_executor == null || _login == null)
+            throw new InvalidOperationException("Rules with a mask need the executor and login service (this Notifier was built for Push only).");
         if (string.IsNullOrEmpty(rule.Mask))
             throw new ArgumentException($"Rule '{name}' needs a 'Mask'.");
         var maxRows = Math.Max(1, Math.Min(MaxRowsCap, rule.MaxRows));
@@ -339,7 +351,7 @@ public sealed class Notifier
                     if (_cfg.SkipLog) yield return new Batch(email, new(), 0, 0, why);
                     continue;
                 }
-                var ctx = _login.AuthContextForEmail(email);
+                var ctx = _login!.AuthContextForEmail(email);
                 if (ctx == null) continue;
                 var (rows, more) = RunMask(rule.Mask, rule.Params, ctx, maxRows);
                 if (rows.Count == 0) continue;
@@ -461,7 +473,7 @@ public sealed class Notifier
     private (List<Dictionary<string, object?>> Rows, int More) RunMask(
         string mask, Dictionary<string, object?> parameters, Dictionary<string, object?> ctx, int top)
     {
-        var outcome = _executor.Execute(
+        var outcome = _executor!.Execute(
             new List<Dictionary<string, object?>>
             {
                 new()
