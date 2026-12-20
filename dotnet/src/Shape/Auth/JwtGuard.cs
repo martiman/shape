@@ -284,7 +284,7 @@ public sealed class AuthConfig
     /// <summary>
     /// When set, the <c>auth.exchange</c> op swaps an app-validated external
     /// token (opaque bearer, session id, …) for a Shape-issued JWT — the
-    /// brownfield bridge (TISCLOUD-SHAPE-EXTRACTION-PLAN §3). Constructed
+    /// brownfield bridge (see docs/shape/TOKEN-EXCHANGE.md). Constructed
     /// programmatically; the <see cref="ITokenExchangeSource"/> is code.
     /// </summary>
     public TokenExchangeConfig? Exchange { get; set; }

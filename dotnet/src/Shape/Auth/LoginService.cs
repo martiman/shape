@@ -226,7 +226,7 @@ public sealed class LoginService
     }
 
     /// <summary>
-    /// <c>auth.exchange</c> (TISCLOUD-SHAPE-EXTRACTION-PLAN §3): swap an
+    /// <c>auth.exchange</c> (see docs/shape/TOKEN-EXCHANGE.md): swap an
     /// app-validated external token for a Shape-issued JWT, RFC 8693 style.
     /// Exchange-once by design — the app's <see cref="ITokenExchangeSource"/>
     /// verifies the foreign token a single time; afterwards the caller is an

@@ -58,7 +58,7 @@ public sealed class ShapeConfig
 
     /// <summary>
     /// <c>"strict"</c> = secure-by-default boot preset
-    /// (TISCLOUD-SHAPE-EXTRACTION-PLAN §4): the build fails with
+    /// (see docs/shape/TOKEN-EXCHANGE.md): the build fails with
     /// <c>CONFIG_INVALID</c> when <see cref="Auth"/> has <c>Driver = "none"</c>,
     /// when any mask carries an empty <c>Roles</c> list (reachable by any
     /// authenticated role — or anonymously with driver none), or when

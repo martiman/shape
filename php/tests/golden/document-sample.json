@@ -79,7 +79,7 @@
  },
  "data": {
   "number": "2026-0042",
-  "customer": "Trafinoil s.r.o.\nU Rafinerie 12\n160 00 Praha",
+  "customer": "ExampleCorp s.r.o.\nU Zahrady 12\n160 00 Praha",
   "due": "2026-12-15",
   "issued": "2026-11-26 14:05:00",
   "total": 123456.5

@@ -9,7 +9,7 @@ namespace Shape.Hosting;
 /// config, optionally serve MCP over stdio, otherwise expose Shape on
 /// ASP.NET Core's <c>WebApplication</c>. Apps with custom routes / DI /
 /// middleware can still use the manual <c>MapShape</c> path; this is the
-/// fast path for <c>tocsbe</c>-style backends.
+/// fast path for backends that only need the standard setup.
 ///
 /// Used by <see cref="ShapeApp.Run"/> — operators don't typically reach
 /// for this directly.

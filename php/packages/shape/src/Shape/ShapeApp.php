@@ -1258,8 +1258,8 @@ final class ShapeApp
             $config = self::ensureTenantProvisionCommand($config, $tenancy);
         }
 
-        // security: 'strict' — secure-by-default preset (TOKEN-EXCHANGE.md /
-        // TISCLOUD-SHAPE-EXTRACTION-PLAN §4). Runs again after the DB-mode
+        // security: 'strict' — secure-by-default preset (see
+        // docs/shape/TOKEN-EXCHANGE.md). Runs again after the DB-mode
         // admin-mask merge; here it covers the entity-first path.
         self::validateStrictSecurity($config);
 
