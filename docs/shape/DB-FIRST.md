@@ -1119,6 +1119,22 @@ ALTER TABLE notification_outbox
   ADD COLUMN skip_reason  VARCHAR(64)  NULL;     -- status may now also be 'skipped'
 ```
 
+### Feeding a rule from application code (`push`)
+
+Some apps already capture their own events (a comment is written, a ticket is assigned) and know exactly **who** to tell and **which row** describes the change; a mask cannot express "only what was not mailed yet". For that, declare a rule with `'push' => true` (no `mask`; it is skipped by the scheduled evaluation) and feed it:
+
+```php
+'rules' => ['comment' => ['push' => true, 'repeat_days' => 0, 'delay_seconds' => 120, 'coalesce_key' => 'issue',
+                          'subject' => 'New comment: {coalesce}', 'subject_many' => '{count} updates: {coalesce}',
+                          'columns' => ['author', 'text']]],
+
+$n = Shape\Notify\NotifyRunner::notifier($config);
+$n->push('comment', 'anna@example.com', [['issue' => 'T-1 Fix export', 'author' => 'Bob', 'text' => 'Done.']]);   // 'queued' | 'merged' | 'skipped'
+$n->skip('comment', 'carl@example.com', 'pref_off');                                                              // leaves a trace instead of silence
+```
+
+`push` reuses everything above (template, delay, merging into a pending mail of the same recipient + `coalesce_key` value, `repeat_days`, retries, transports); `subject_many` replaces `subject` when the mail holds more than one row. `skip` records a reason code of your choice (extended outbox columns). .NET: `Notifier.Push(rule, to, rows)` / `Notifier.Skip(...)`, `NotificationRule.Push = true`, `SubjectMany`.
+
 ### Who is left out, and why (`exclude_actor`, `recipient_filter`, skip reasons)
 
 "Why did I not get the mail?" has an answer in the outbox: a recipient who was **skipped** leaves a row with `status = 'skipped'` and a `skip_reason`.

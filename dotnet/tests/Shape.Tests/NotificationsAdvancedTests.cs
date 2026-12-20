@@ -194,6 +194,31 @@ public sealed class NotificationsAdvancedTests : IDisposable
     }
 
     [Fact]
+    public void Push_feeds_a_rule_from_application_code()
+    {
+        var (n, _) = Make(new()
+        {
+            ["evt"] = new NotificationRule
+            {
+                Push = true, RepeatDays = 0, DelaySeconds = 120, CoalesceKey = "issue", Subject = "Comment on {coalesce}",
+                SubjectMany = "{count} updates on {coalesce}", Columns = new() { "text" }
+            }
+        });
+        Dictionary<string, object?> Row(string issue, int id, string text) => new() { ["issue"] = issue, ["id"] = id, ["text"] = text };
+        Assert.Equal(0, n.Enqueue().Queued);                     // push-only rules are not evaluated
+        Assert.Equal("queued", n.Push("evt", "alice@x.cz", new() { Row("T-1", 1, "one") }));
+        Assert.Equal("merged", n.Push("evt", "alice@x.cz", new() { Row("T-1", 2, "two") }));
+        Assert.Equal("queued", n.Push("evt", "alice@x.cz", new() { Row("T-2", 3, "other") }));
+        Assert.Equal("skipped", n.Push("evt", "not-an-address", new() { Row("T-1", 4, "x") }));
+        var e = Outbox("rule = 'evt'");
+        Assert.Equal(new[] { "2 updates on T-1", "Comment on T-2" }, e.Select(o => o.Subject).ToArray());
+        Assert.Contains("two", e[0].Text);
+        n.Skip("evt", "bob@x.cz", "pref_off", new() { Row("T-1", 5, "") });
+        Assert.Equal("pref_off", Outbox("rule = 'evt' AND status = 'skipped'")[0].SkipReason);
+        Assert.Throws<ArgumentException>(() => n.Push("nope", "a@x.cz", new() { Row("T-1", 1, "") }));
+    }
+
+    [Fact]
     public void Runner_limits_the_batch_locks_and_protects_the_cron_endpoint_with_a_key()
     {
         _db.Exec("INSERT INTO items (owner_id, ticket, title) VALUES (1, 'T-1', 'a'), (2, 'T-1', 'b'), (3, 'T-1', 'c')", new());

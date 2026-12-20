@@ -161,6 +161,21 @@ Assert::same('filter', $f[1]['skip_reason']);
 $db->exec("UPDATE prefs SET enabled = 1 WHERE owner_id = 2", []);
 Assert::same(2, $rf->enqueue()['rules']['f']['queued']);        // preference switched on: bob is mailed now
 
+// ── push(): app code feeds a rule (no mask), same delay / coalescing / subject_many ──────────────
+$db->exec("DELETE FROM notification_outbox", []);
+[$pu, $pm] = $make(['evt' => ['push' => true, 'repeat_days' => 0, 'delay_seconds' => 120, 'coalesce_key' => 'issue', 'subject' => 'Comment on {coalesce}', 'subject_many' => '{count} updates on {coalesce}', 'columns' => ['text']]]);
+Assert::same(0, $pu->enqueue()['queued']);                                  // push-only rules are not evaluated
+Assert::same('queued', $pu->push('evt', 'alice@x.cz', [['issue' => 'T-1', 'id' => 1, 'text' => 'one']]));
+Assert::same('merged', $pu->push('evt', 'alice@x.cz', [['issue' => 'T-1', 'id' => 2, 'text' => 'two']]));
+Assert::same('queued', $pu->push('evt', 'alice@x.cz', [['issue' => 'T-2', 'id' => 3, 'text' => 'other']]));
+Assert::same('skipped', $pu->push('evt', 'not-an-address', [['issue' => 'T-1', 'id' => 4, 'text' => 'x']]));
+$e = $outbox("rule = 'evt'");
+Assert::same(['2 updates on T-1', 'Comment on T-2'], array_column($e, 'subject'));
+Assert::contains('two', $e[0]['text']);
+$pu->skip('evt', 'bob@x.cz', 'pref_off', [['issue' => 'T-1', 'id' => 5]]);
+Assert::same('pref_off', $outbox("rule = 'evt' AND status = 'skipped'")[0]['skip_reason']);
+Assert::throws(fn() => $pu->push('nope', 'a@x.cz', [['id' => 1]]), InvalidArgumentException::class);
+
 // ── runner: batch limit, lock, after-response, key-protected cron ────────────────────────────────
 $db->exec("DELETE FROM notification_outbox", []);
 $cfg = ['db' => $dbCfg, 'auth' => $auth, 'masks' => $masks, 'scopes' => $scopes, 'notifications' => ['max_attempts' => 3, 'rules' => [

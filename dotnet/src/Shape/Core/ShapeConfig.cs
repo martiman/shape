@@ -241,6 +241,10 @@ public sealed class NotificationRule
     public string Send { get; set; } = "now";
     /// <summary>Hold the mail this many seconds before it may be sent (0 = send at once).</summary>
     public int DelaySeconds { get; set; }
+    /// <summary>Subject used when the mail holds more than one row (null = <see cref="Subject"/>).</summary>
+    public string? SubjectMany { get; set; }
+    /// <summary>Rule without a mask, fed by <c>Notifier.Push</c> from application code.</summary>
+    public bool Push { get; set; }
     /// <summary>Result column; rows sharing its value merge into ONE pending mail per recipient while the delay runs.</summary>
     public string? CoalesceKey { get; set; }
     /// <summary>Column holding who made the change (e.g. <c>updated_by</c>); rows the recipient changed themselves are dropped (<c>To.Users</c> only).</summary>

@@ -61,6 +61,7 @@ public sealed class Notifier
         foreach (var (name, rule) in _cfg.Rules)
         {
             if (onlyRule != null && name != onlyRule) continue;
+            if (rule.Push && string.IsNullOrEmpty(rule.Mask)) continue;   // push-only rule: fed by Push()
             int q = 0, sk = 0, mg = 0;
             var skips = new Dictionary<string, int>();
             var errors = new List<string>();
@@ -97,6 +98,28 @@ public sealed class Notifier
         }
         return new EnqueueSummary(queued, skipped, merged, rules);
     }
+
+    /// <summary>
+    /// Feed a rule from application code instead of a mask ("this person should hear about these rows"). Uses the rule's
+    /// template, <c>DelaySeconds</c>, <c>CoalesceKey</c> (merge with a pending mail), <c>RepeatDays</c> and <c>SubjectMany</c>.
+    /// Declare such rules with <c>Push = true</c> (no mask); set <c>RepeatDays = 0</c> when every event must mail.
+    /// Returns "queued" | "merged" | "skipped".
+    /// </summary>
+    public string Push(string rule, string to, List<Dictionary<string, object?>> rows, string? coalesce = null)
+    {
+        var cfg = PushRule(rule);
+        to = to.Trim();
+        if (rows.Count == 0 || !MimeMessage.IsEmail(to)) return "skipped";
+        var ckey = coalesce ?? (string.IsNullOrEmpty(cfg.CoalesceKey) ? "" : Cell(rows[0].GetValueOrDefault(cfg.CoalesceKey)));
+        return QueueGroup(rule, cfg, new Group(to, rows, rows.Count, 0, ckey), false);
+    }
+
+    /// <summary>Record that a recipient was deliberately left out (reason code of your choice); needs the extended outbox columns.</summary>
+    public void Skip(string rule, string to, string reason, List<Dictionary<string, object?>>? rows = null) =>
+        RecordSkip(rule, to, reason, PushRule(rule), rows ?? new());
+
+    private NotificationRule PushRule(string rule) =>
+        _cfg.Rules.TryGetValue(rule, out var r) ? r : throw new ArgumentException($"Unknown notification rule '{rule}'.");
 
     /// <summary>Split one recipient's rows into mails: one per distinct value of <c>CoalesceKey</c>, or a single one.</summary>
     private static List<Group> Groups(NotificationRule rule, Batch batch)
@@ -470,7 +493,7 @@ public sealed class Notifier
     private static Mail Render(string name, NotificationRule rule, List<Dictionary<string, object?>> rows, int total, int more, string ckey = "")
     {
         string Interp(string s) => s.Replace("{count}", total.ToString(CultureInfo.InvariantCulture)).Replace("{rule}", name).Replace("{coalesce}", ckey);
-        var subject = MimeMessage.CleanHeader(Interp(rule.Subject));
+        var subject = MimeMessage.CleanHeader(Interp(total > 1 && rule.SubjectMany != null ? rule.SubjectMany : rule.Subject));
         var intro = Interp(rule.Intro);
         var outro = Interp(rule.Outro);
 
