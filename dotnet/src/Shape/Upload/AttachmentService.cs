@@ -133,14 +133,18 @@ public sealed class AttachmentService
         var storage = _uploads.StorageFor(name);
         var key = (string)stored["id"]!;
 
+        var c = cfg.Columns;
         var row = new Dictionary<string, object?>(data, StringComparer.Ordinal)
         {
-            ["file_key"] = key,
-            ["filename"] = CleanFilename((string)stored["filename"]!),
-            ["mime_type"] = stored["mime_type"],
-            ["size_bytes"] = stored["size"],
-            ["sha256"] = stored["sha256"]
+            [c["file_key"]] = key,
+            [c["filename"]] = CleanFilename((string)stored["filename"]!),
+            [c["mime_type"]] = stored["mime_type"],
+            [c["size_bytes"]] = stored["size"],
+            [c["sha256"]] = stored["sha256"]
         };
+        foreach (var (col, v) in cfg.Defaults)
+            if (!row.ContainsKey(col))
+                row[col] = v is Func<Dictionary<string, object?>, Dictionary<string, Dictionary<string, object?>>, object?> f ? f(authContext, parents ?? new()) : v;
 
         Dictionary<string, object?> res;
         try
@@ -163,7 +167,7 @@ public sealed class AttachmentService
         var response = new Dictionary<string, object?>
         {
             ["id"] = res.TryGetValue("id", out var id) ? id : null,
-            ["filename"] = row["filename"],
+            ["filename"] = row[c["filename"]],
             ["size"] = stored["size"],
             ["mime_type"] = stored["mime_type"],
             ["sha256"] = stored["sha256"]
@@ -184,14 +188,16 @@ public sealed class AttachmentService
         _uploads.Authorize(name, authContext);
         var row = FindRow(cfg.Table, id, authContext);
         AssertAccess("read", cfg, ParentsOfRow(cfg, row, authContext), authContext);
-        var stream = _uploads.StorageFor(name).Open(Convert.ToString(row["file_key"])!)
+        var c = cfg.Columns;
+        var fileKey = Convert.ToString(row.GetValueOrDefault(c["file_key"])) ?? "";
+        var stream = (fileKey.Length == 0 ? null : _uploads.StorageFor(name).Open(fileKey))   // no key: row without content (e.g. imported metadata only)
             ?? throw new ApiException("NOT_FOUND", "The attachment file is missing from storage.", 404);
         return new AttachmentFile(
             stream,
-            Convert.ToString(row["filename"])!,
-            Convert.ToString(row["mime_type"])!,
-            Convert.ToInt64(row["size_bytes"]),
-            Convert.ToString(row["sha256"])!);
+            Convert.ToString(row[c["filename"]])!,
+            Convert.ToString(row.GetValueOrDefault(c["mime_type"])) ?? "application/octet-stream",
+            Convert.ToInt64(row[c["size_bytes"]]),
+            Convert.ToString(row.GetValueOrDefault(c["sha256"])) ?? "");
     }
 
     /// <summary>Delete the row (scopes, roles and audit apply), then the file.</summary>
@@ -216,11 +222,13 @@ public sealed class AttachmentService
         var res = ((List<Dictionary<string, object?>>)outcome["results"]!)[0];
         if (Convert.ToInt32(res["affected"]) > 0)
         {
-            _uploads.StorageFor(name).Delete(Convert.ToString(row["file_key"])!);
+            var c = cfg.Columns;
+            var oldKey = Convert.ToString(row.GetValueOrDefault(c["file_key"])) ?? "";
+            if (oldKey.Length > 0) _uploads.StorageFor(name).Delete(oldKey);
             var desc = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
-                ["id"] = row["id"], ["filename"] = Convert.ToString(row["filename"]), ["size"] = Convert.ToInt64(row["size_bytes"]),
-                ["mime_type"] = Convert.ToString(row["mime_type"]), ["sha256"] = Convert.ToString(row["sha256"])
+                ["id"] = row["id"], ["filename"] = Convert.ToString(row[c["filename"]]), ["size"] = Convert.ToInt64(row[c["size_bytes"]]),
+                ["mime_type"] = Convert.ToString(row.GetValueOrDefault(c["mime_type"])), ["sha256"] = Convert.ToString(row.GetValueOrDefault(c["sha256"]))
             };
             foreach (var f in cfg.Fields) if (row.TryGetValue(f, out var fv)) desc[f] = fv;
             Fire(cfg.OnDeleted, name, desc, parents, authContext);
@@ -239,7 +247,10 @@ public sealed class AttachmentService
 
     private sealed record Resolved(string Table, List<string> Fields, Dictionary<string, string> Parents,
         Func<string, Dictionary<string, Dictionary<string, object?>>, Dictionary<string, object?>, bool>? Access,
-        Action<AttachmentEvent>? OnAttached, Action<AttachmentEvent>? OnDeleted);
+        Action<AttachmentEvent>? OnAttached, Action<AttachmentEvent>? OnDeleted,
+        Dictionary<string, string> Columns, Dictionary<string, object?> Defaults);
+
+    private static readonly string[] LogicalColumns = { "file_key", "filename", "mime_type", "size_bytes", "sha256" };
 
     private Resolved Config(string name)
     {
@@ -256,10 +267,14 @@ public sealed class AttachmentService
         if (string.IsNullOrEmpty(att.Table) || !Ident.IsMatch(att.Table))
             throw new ApiException("UPLOAD_CONFIG_ERROR", $"Attachments of '{name}' need a valid 'Table'.", 500);
 
+        var columns = LogicalColumns.ToDictionary(c => c, c => att.Columns.TryGetValue(c, out var m) ? m : c, StringComparer.Ordinal);
+        foreach (var col in columns.Values)
+            if (!Ident.IsMatch(col))
+                throw new ApiException("UPLOAD_CONFIG_ERROR", $"Attachments of '{name}': invalid column name '{col}'.", 500);
         var fields = new List<string>(att.Fields);
         foreach (var field in att.Parents.Keys)
             if (!fields.Contains(field)) fields.Add(field);
-        return new Resolved(att.Table, fields, new Dictionary<string, string>(att.Parents), att.Access, att.OnAttached, att.OnDeleted);
+        return new Resolved(att.Table, fields, new Dictionary<string, string>(att.Parents), att.Access, att.OnAttached, att.OnDeleted, columns, new Dictionary<string, object?>(att.Defaults));
     }
 
     /// <summary>Read one attachment row through the table's scoped <c>.get</c> mask.</summary>

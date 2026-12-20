@@ -215,6 +215,49 @@ Assert::count(0, glob($dir . '/*.pdf'));
 $legacyOk = $svc->upload('case_files', $file('x.php.pdf', $pdf), ['case_id' => '1'], $u1);
 $svc->delete('case_files', (int)$legacyOk['id'], $u1);
 
+// ── an existing table with other column names + files stored under old keys (columns / defaults) ─────────────
+$ldir = sys_get_temp_dir() . '/shape-att-legacy-' . bin2hex(random_bytes(4));
+mkdir($ldir);
+$ldb = new Database(['dsn' => 'sqlite::memory:']);
+$ldb->exec('CREATE TABLE issues (id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id INT NOT NULL, title VARCHAR(50) NOT NULL)', []);
+$ldb->exec('CREATE TABLE issue_attachments (id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id INT NOT NULL REFERENCES issues(id), owner_id INT NOT NULL,
+    file_name VARCHAR(255) NOT NULL, mime_type VARCHAR(100) NULL, size_bytes BIGINT NOT NULL DEFAULT 0, posted_at TEXT NOT NULL, storage_path VARCHAR(500) NULL, sha256 CHAR(64) NULL)', []);
+$ldb->exec("INSERT INTO issues (owner_id, title) VALUES (1, 'mine')", []);
+$oldKey = bin2hex(random_bytes(16));                                         // 32 hex, no extension: the tracker's historical format
+file_put_contents($ldir . '/' . $oldKey, 'legacy bytes');
+$ldb->exec("INSERT INTO issue_attachments (issue_id, owner_id, file_name, mime_type, size_bytes, posted_at, storage_path, sha256) VALUES (1, 1, 'old.txt', 'text/plain', 12, '2025-01-01 00:00:00', :k, :h), (1, 1, 'imported.doc', NULL, 5, '2025-01-01 00:00:00', NULL, NULL)", ['k' => $oldKey, 'h' => hash('sha256', 'legacy bytes')]);
+$lAccess = ['issues' => ['user', 'admin'], 'issue_attachments' => ['user', 'admin']];
+$lEntities = (new DatabaseIntrospector($ldb))->introspect($lAccess, [], []);
+$lConfig = $buildFromEntities->invoke(null, ['access' => $lAccess, 'scopes' => $scopes], $lEntities, 'sqlite');
+$lExec = new BatchExecutor($ldb, new MaskRegistry($lConfig['masks']), new ValidatorRegistry($lConfig['validators'] ?? []));
+$lExec->setScoping($lConfig['tenancy'] ?? [], $lConfig['scopes']);
+$legacy = new AttachmentService(new UploadManager(['issue_files' => [
+    'storage' => ['driver' => 'local', 'path' => $ldir], 'roles' => ['user', 'admin'], 'max_size' => 1024 * 1024,
+    'attachments' => [
+        'table' => 'issue_attachments', 'fields' => ['issue_id'], 'parents' => ['issue_id' => 'issues'],
+        'columns' => ['file_key' => 'storage_path', 'filename' => 'file_name'],
+        'defaults' => ['posted_at' => static fn(array $auth, array $parents): string => '2026-12-20 10:00:00'],
+    ],
+]]), $lExec);
+$o = $legacy->open('issue_files', 1, $u1);                                   // an old file under its old key is served
+Assert::same('legacy bytes', stream_get_contents($o['stream']));
+fclose($o['stream']);
+Assert::same('old.txt', $o['filename']);
+Assert::same('NOT_FOUND', $catch(fn() => $legacy->open('issue_files', 2, $u1)));   // metadata-only row (no content): 404, not an error
+Assert::same('NOT_FOUND', $catch(fn() => $legacy->open('issue_files', 1, $u2)));   // scopes still apply
+$n = $legacy->upload('issue_files', $file('new.pdf', $pdf), ['issue_id' => '1'], $u1);   // a new upload lands in the mapped columns
+$row = $ldb->run('SELECT file_name, storage_path, posted_at, size_bytes, sha256 FROM issue_attachments WHERE id = :id', ['id' => $n['id']])['rows'][0];
+Assert::same('new.pdf', $row[0]);
+Assert::true(is_file($ldir . '/' . $row[1]));
+Assert::same('2026-12-20 10:00:00', $row[2]);
+Assert::same(strlen($pdf), (int)$row[3]);
+$legacy->delete('issue_files', (int)$n['id'], $u1);
+$legacy->delete('issue_files', 2, $u1);                                      // deleting a row without a file works
+Assert::true(is_file($ldir . '/' . $oldKey));                                // the old file is untouched
+Assert::same('UPLOAD_CONFIG_ERROR', $catch(fn() => (new AttachmentService(new UploadManager(['x' => ['storage' => ['driver' => 'local', 'path' => $ldir], 'attachments' => ['table' => 'issue_attachments', 'columns' => ['sha256' => 'a;b']]]]), $lExec))->delete('x', 1, $u1)));   // column names are validated
+array_map('unlink', glob($ldir . '/*') ?: []);
+@rmdir($ldir);
+
 array_map('unlink', glob($dir . '/*') ?: []);
 @rmdir($dir);
 echo "OK\n";

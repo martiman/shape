@@ -24,12 +24,15 @@ use ShapeRuntime\Core\BatchExecutor;
  *           'fields'  => ['case_id'],           // form fields copied into the row
  *           'parents' => ['case_id' => 'cases'], // optional: caller must be able to read cases.get(case_id)
  *           'access'  => fn(string $action, array $parents, array $auth): bool => ...,   // optional, see below
+ *           'columns'  => ['file_key' => 'storage_path', 'filename' => 'file_name'],   // optional: an existing table with other column names
+ *           'defaults' => ['posted_at' => fn(array $auth, array $parents) => gmdate('Y-m-d H:i:s')],   // optional: values for other NOT NULL columns
  *           'on_attached' => fn(array $event): void => ...,   // optional hooks, see below
  *           'on_deleted'  => fn(array $event): void => ...,
  *       ],
  *   ],
  *
- * Table convention (columns the service fills; add scope/audit columns as usual):
+ * Table convention (columns the service fills; `columns` maps these names onto an existing table's column names, so files
+ * already stored under their old keys stay readable; `defaults` fills further columns the table requires, value or callable; add scope/audit columns as usual):
  *
  *   id, file_key VARCHAR(64), filename VARCHAR(255), mime_type VARCHAR(100),
  *   size_bytes BIGINT, sha256 CHAR(64), <fields…>
@@ -54,6 +57,9 @@ use ShapeRuntime\Core\BatchExecutor;
  */
 final class AttachmentService
 {
+    /** Logical column names the service fills (mapped onto the table by `columns`). */
+    private const COLUMNS = ['file_key', 'filename', 'mime_type', 'size_bytes', 'sha256'];
+
     public function __construct(
         private readonly UploadManager $uploads,
         private readonly BatchExecutor $executor,
@@ -120,13 +126,19 @@ final class AttachmentService
         $stored = $store();
         $storage = $this->uploads->storageFor($name);
 
+        $c = $cfg['columns'];
         $row = $data + [
-            'file_key'   => $stored['id'],
-            'filename'   => self::cleanFilename((string)$stored['filename']),
-            'mime_type'  => $stored['mime_type'],
-            'size_bytes' => $stored['size'],
-            'sha256'     => $stored['sha256'],
+            $c['file_key']   => $stored['id'],
+            $c['filename']   => self::cleanFilename((string)$stored['filename']),
+            $c['mime_type']  => $stored['mime_type'],
+            $c['size_bytes'] => $stored['size'],
+            $c['sha256']     => $stored['sha256'],
         ];
+        foreach ($cfg['defaults'] as $col => $v) {
+            if (!array_key_exists($col, $row)) {
+                $row[$col] = is_callable($v) ? $v($authContext, $parents) : $v;
+            }
+        }
         try {
             /** @var array<string, mixed> $res */
             $res = $this->executor->executeMutations(
@@ -141,7 +153,7 @@ final class AttachmentService
 
         $out = [
             'id'        => $res['new_id'] ?? $res['id'] ?? null,
-            'filename'  => $row['filename'],
+            'filename'  => $row[$c['filename']],
             'size'      => $stored['size'],
             'mime_type' => $stored['mime_type'],
             'sha256'    => $stored['sha256'],
@@ -163,16 +175,18 @@ final class AttachmentService
         $this->uploads->authorize($name, $authContext);
         $row = $this->findRow($cfg['table'], $id, $authContext);
         $this->assertAccess('read', $cfg, $this->parentsOfRow($cfg, $row, $authContext), $authContext);
-        $stream = $this->uploads->storageFor($name)->open((string)$row['file_key']);
+        $c = $cfg['columns'];
+        $key = (string)($row[$c['file_key']] ?? '');
+        $stream = $key === '' ? null : $this->uploads->storageFor($name)->open($key);   // no key: row without content (e.g. imported metadata only)
         if ($stream === null) {
             throw new ApiException('NOT_FOUND', 'The attachment file is missing from storage.', 404);
         }
         return [
             'stream'    => $stream,
-            'filename'  => (string)$row['filename'],
-            'mime_type' => (string)$row['mime_type'],
-            'size'      => (int)$row['size_bytes'],
-            'sha256'    => (string)$row['sha256'],
+            'filename'  => (string)$row[$c['filename']],
+            'mime_type' => (string)($row[$c['mime_type']] ?? 'application/octet-stream'),
+            'size'      => (int)$row[$c['size_bytes']],
+            'sha256'    => (string)($row[$c['sha256']] ?? ''),
         ];
     }
 
@@ -194,8 +208,11 @@ final class AttachmentService
             true,
         )['results'][0] ?? [];
         if ((int)($res['affected'] ?? 0) > 0) {
-            $this->uploads->storageFor($name)->delete((string)$row['file_key']);
-            $desc = ['id' => $row['id'], 'filename' => (string)$row['filename'], 'size' => (int)$row['size_bytes'], 'mime_type' => (string)$row['mime_type'], 'sha256' => (string)$row['sha256']]
+            $c = $cfg['columns'];
+            if ((string)($row[$c['file_key']] ?? '') !== '') {
+                $this->uploads->storageFor($name)->delete((string)$row[$c['file_key']]);
+            }
+            $desc = ['id' => $row['id'], 'filename' => (string)$row[$c['filename']], 'size' => (int)$row[$c['size_bytes']], 'mime_type' => (string)($row[$c['mime_type']] ?? ''), 'sha256' => (string)($row[$c['sha256']] ?? '')]
                 + array_intersect_key($row, array_flip($cfg['fields']));
             $this->fire($cfg['on_deleted'], $name, $desc, $parents, $authContext);
         }
@@ -221,7 +238,7 @@ final class AttachmentService
 
     // ── Internals ─────────────────────────────────────────────────────
 
-    /** @return array{table:string, fields:list<string>, parents:array<string,string>, access:?callable, on_attached:?callable, on_deleted:?callable} */
+    /** @return array{table:string, fields:list<string>, parents:array<string,string>, access:?callable, columns:array<string,string>, defaults:array<string,mixed>, on_attached:?callable, on_deleted:?callable} */
     private function config(string $name): array
     {
         $entry = $this->uploads->entry($name);
@@ -247,9 +264,16 @@ final class AttachmentService
                 $fields[] = (string)$field;
             }
         }
+        $columns = array_map('strval', array_intersect_key((array)($att['columns'] ?? []), array_flip(self::COLUMNS))) + array_combine(self::COLUMNS, self::COLUMNS);
+        foreach ($columns as $col) {
+            if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $col) !== 1) {
+                throw new ApiException('UPLOAD_CONFIG_ERROR', "Attachments of '{$name}': invalid column name '{$col}'.", 500);
+            }
+        }
+        $defaults = is_array($att['defaults'] ?? null) ? $att['defaults'] : [];
         $access = isset($att['access']) && is_callable($att['access']) ? $att['access'] : null;
         $hook = static fn(string $k): ?callable => isset($att[$k]) && is_callable($att[$k]) ? $att[$k] : null;
-        return ['table' => $table, 'fields' => $fields, 'parents' => $parents, 'access' => $access, 'on_attached' => $hook('on_attached'), 'on_deleted' => $hook('on_deleted')];
+        return ['table' => $table, 'fields' => $fields, 'parents' => $parents, 'access' => $access, 'columns' => $columns, 'defaults' => $defaults, 'on_attached' => $hook('on_attached'), 'on_deleted' => $hook('on_deleted')];
     }
 
     /**
@@ -270,7 +294,7 @@ final class AttachmentService
     /**
      * Authorise the parent rows BEFORE storing anything.
      *
-     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable, on_attached:?callable, on_deleted:?callable} $cfg
+     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable, columns:array<string,string>, defaults:array<string,mixed>, on_attached:?callable, on_deleted:?callable} $cfg
      * @param array<string, mixed> $data
      * @param array<string, mixed> $authContext
      * @return array<string, array<string, mixed>> parent rows by form field
@@ -294,7 +318,7 @@ final class AttachmentService
     }
 
     /**
-     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable, on_attached:?callable, on_deleted:?callable} $cfg
+     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable, columns:array<string,string>, defaults:array<string,mixed>, on_attached:?callable, on_deleted:?callable} $cfg
      * @param array<string, mixed> $row attachment row
      * @param array<string, mixed> $authContext
      * @return array<string, array<string, mixed>>
@@ -313,7 +337,7 @@ final class AttachmentService
     }
 
     /**
-     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable, on_attached:?callable, on_deleted:?callable} $cfg
+     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable, columns:array<string,string>, defaults:array<string,mixed>, on_attached:?callable, on_deleted:?callable} $cfg
      * @param array<string, array<string, mixed>> $parents
      * @param array<string, mixed> $authContext
      */

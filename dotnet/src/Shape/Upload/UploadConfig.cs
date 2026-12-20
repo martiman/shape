@@ -58,6 +58,12 @@ public sealed class AttachmentsConfig
     /// <summary>Optional: form field → parent table. The caller must be able to read <c>&lt;table&gt;.get(id)</c> before anything is stored.</summary>
     public Dictionary<string, string> Parents { get; set; } = new();
 
+    /// <summary>Optional: map the service's column names (<c>file_key, filename, mime_type, size_bytes, sha256</c>) onto an existing table's columns, e.g. <c>file_key → storage_path</c>; files stored under old keys stay readable.</summary>
+    public Dictionary<string, string> Columns { get; set; } = new();
+
+    /// <summary>Optional values for further columns the table requires (value or <c>Func&lt;authContext, parents, object?&gt;</c>), used when the column is not set otherwise.</summary>
+    public Dictionary<string, object?> Defaults { get; set; } = new();
+
     /// <summary>
     /// Optional parent access check for "may attach / delete" being stricter than "may see the parent" (e.g. a project role).
     /// Arguments: action (<c>read</c> download, <c>write</c> upload, <c>delete</c>), the parent rows by form field as the caller sees them,
