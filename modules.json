@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "description": "Shape module layer: business modules on top of the core. A module may use only its own namespace, the modules it lists in `requires`, and the core API below. Checked by php/tests/Modules.phpt and dotnet/tests/Shape.Tests/ModulesTests.cs. See docs/shape/MODULES.md.",
+  "coreApi": {
+    "php": [
+      "ShapeRuntime\\Core\\Database",
+      "ShapeRuntime\\Core\\BatchExecutor",
+      "ShapeRuntime\\Core\\MaskRegistry",
+      "ShapeRuntime\\Core\\ValidatorRegistry",
+      "ShapeRuntime\\Core\\ApiException",
+      "ShapeRuntime\\Core\\CommandContext",
+      "ShapeRuntime\\Auth\\LoginService",
+      "ShapeRuntime\\Auth\\JwtIssuer",
+      "Shape\\ShapeRouter"
+    ],
+    "dotnet": ["Shape.Core", "Shape.Auth"]
+  },
+  "modules": {
+    "audit":  { "php": "Shape\\Audit",  "dotnet": "Shape.Audit",  "config": "audit",                       "requires": [],         "docs": "docs/shape/DB-FIRST.md" },
+    "notify": { "php": "Shape\\Notify", "dotnet": "Shape.Notify", "config": "notifications",               "requires": [],         "docs": "docs/shape/DB-FIRST.md" },
+    "upload": { "php": "Shape\\Upload", "dotnet": "Shape.Upload", "config": "uploads, attachments",        "requires": [],         "docs": "docs/shape/DB-FIRST.md" },
+    "pdf":    { "php": "Shape\\Pdf",    "dotnet": "Shape.Pdf",    "config": "documents",                   "requires": ["upload"], "docs": "docs/shape/DB-FIRST.md" }
+  }
+}
