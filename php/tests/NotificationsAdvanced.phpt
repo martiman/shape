@@ -204,8 +204,10 @@ Assert::true(flock($held, LOCK_EX | LOCK_NB));                                  
 Assert::null(NotifyRunner::process($cfg, ['mailer' => $mail, 'lock_file' => $lockFile]));    // -> we back off, nothing sent
 Assert::same(1, $pend());
 Assert::same(409, NotifyRunner::cron($cfg, 'k3y', 'k3y', ['mailer' => $mail, 'lock_file' => $lockFile])['status']);
+Assert::same(['ran' => false], NotifyRunner::withLock($lockFile, static fn() => 1));
 flock($held, LOCK_UN);
 fclose($held);
+Assert::same(['ran' => true, 'result' => 7], NotifyRunner::withLock($lockFile, static fn() => 7));
 
 $finished = 0;
 $r = NotifyRunner::runAfterResponse($cfg, ['finish' => static function () use (&$finished): void { $finished++; }, 'mailer' => $mail, 'lock_file' => $lockFile]);

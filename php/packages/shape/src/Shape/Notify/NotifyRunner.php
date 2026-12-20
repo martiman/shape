@@ -140,6 +140,25 @@ final class NotifyRunner
         return sys_get_temp_dir() . '/shape-notify-' . substr(hash('sha256', json_encode($config['db'] ?? []) . '|' . ($n['outbox_table'] ?? Notifier::DEFAULT_OUTBOX)), 0, 16) . '.lock';
     }
 
+    /**
+     * Run `$fn` under the same exclusive lock the runner uses (for apps with their own queue loop, e.g. extra daily
+     * jobs next to the delivery). Returns `['ran' => false]` when another run holds the lock, else `['ran' => true, 'result' => ...]`.
+     *
+     * @return array{ran:bool, result?:mixed}
+     */
+    public static function withLock(string $lockFile, callable $fn): array
+    {
+        $h = self::lock($lockFile);
+        if ($h === null) {
+            return ['ran' => false];
+        }
+        try {
+            return ['ran' => true, 'result' => $fn()];
+        } finally {
+            self::unlock($h);
+        }
+    }
+
     /** @return resource|null */
     private static function lock(string $file)
     {

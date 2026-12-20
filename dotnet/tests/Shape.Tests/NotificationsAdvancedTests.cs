@@ -253,7 +253,9 @@ public sealed class NotificationsAdvancedTests : IDisposable
             Assert.Null(NotifyRunner.Process(cfg, opts()));
             Assert.Equal(1, Pending());
             Assert.Equal(409, NotifyRunner.Cron(cfg, "k3y", "k3y", opts()).Status);
+            Assert.False(NotifyRunner.WithLock(lockFile, () => 1).Ran);
         }
+        Assert.Equal((true, 7), NotifyRunner.WithLock(lockFile, () => 7));
 
         var finished = 0;
         var r = NotifyRunner.RunAfterResponse(cfg, opts(), () => finished++);

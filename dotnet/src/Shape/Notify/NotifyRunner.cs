@@ -156,6 +156,16 @@ public static class NotifyRunner
         return (200, $"queued {r.Queued}, sent {r.Sent}, retry {r.Retry}, failed {r.Failed}");
     }
 
+    /// <summary>
+    /// Run <paramref name="fn"/> under the same exclusive lock the runner uses (for apps with their own queue loop).
+    /// Returns (false, default) when another run holds the lock.
+    /// </summary>
+    public static (bool Ran, T? Result) WithLock<T>(string lockFile, Func<T> fn)
+    {
+        using var lk = TryLock(lockFile);
+        return lk == null ? (false, default) : (true, fn());
+    }
+
     private static string DefaultLockFile(ShapeConfig config)
     {
         var id = config.Db.ConnectionString + "|" + (config.Notifications?.OutboxTable ?? "");
