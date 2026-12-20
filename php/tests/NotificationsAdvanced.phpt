@@ -173,6 +173,11 @@ $e = $outbox("rule = 'evt'");
 Assert::same(['2 updates on T-1', 'Comment on T-2'], array_column($e, 'subject'));
 Assert::contains('two', $e[0]['text']);
 $pu->skip('evt', 'bob@x.cz', 'pref_off', [['issue' => 'T-1', 'id' => 5]]);
+Assert::contains('"issue":"T-1"', (string)$db->run("SELECT rows_json FROM notification_outbox WHERE status = 'skipped'", [])['rows'][0][0]);   // the skipped rows are kept for diagnosis
+[$cu, $cm] = $make(['own' => ['push' => true, 'repeat_days' => 0, 'render' => static fn(string $r, array $rows, int $t, int $m, string $k): array => ['subject' => "Own {$t} for {$k}", 'text' => implode('+', array_column($rows, 'x')), 'html' => '<b>x</b>']]]);
+$cu->push('own', 'alice@x.cz', [['x' => 'a']], 'K');
+Assert::same(['Own 1 for K'], array_column($outbox("rule = 'own'"), 'subject'));
+Assert::same('a', $outbox("rule = 'own'")[0]['text']);
 Assert::same('pref_off', $outbox("rule = 'evt' AND status = 'skipped'")[0]['skip_reason']);
 $pu->push('evt', 'carl@x.cz', [['issue' => 'T-7', 'id' => 7, 'text' => 'no wait']], null, 0);       // per-call delay override
 Assert::same(gmdate('Y-m-d H:i:s', $now), $outbox("rule = 'evt' AND recipient = 'carl@x.cz'")[0]['send_after']);

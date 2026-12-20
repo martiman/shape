@@ -113,7 +113,7 @@ public sealed class Notifier
             var copy = new NotificationRule
             {
                 Mask = cfg.Mask, Params = cfg.Params, To = cfg.To, Key = cfg.Key, RepeatDays = cfg.RepeatDays, MaxRows = cfg.MaxRows, Subject = cfg.Subject,
-                Intro = cfg.Intro, Outro = cfg.Outro, Columns = cfg.Columns, Labels = cfg.Labels, On = cfg.On, Send = cfg.Send, SubjectMany = cfg.SubjectMany,
+                Intro = cfg.Intro, Outro = cfg.Outro, Columns = cfg.Columns, Labels = cfg.Labels, On = cfg.On, Send = cfg.Send, SubjectMany = cfg.SubjectMany, Render = cfg.Render,
                 Push = cfg.Push, CoalesceKey = cfg.CoalesceKey, ExcludeActor = cfg.ExcludeActor, RecipientFilter = cfg.RecipientFilter, DelaySeconds = Math.Max(0, delaySeconds.Value)
             };
             cfg = copy;
@@ -247,8 +247,8 @@ public sealed class Notifier
         if (RecentlySent(name, to, key, rule.RepeatDays)) return;
         var t = _db.QuoteIdentifier(Outbox());
         _db.Exec(
-            $"INSERT INTO {t} (rule, recipient, dedupe_key, subject, body_text, body_html, status, attempts, skip_reason, created_at) VALUES (@r, @to, @k, @s, '', NULL, 'skipped', 0, @why, @now)",
-            new() { ["r"] = name, ["to"] = to, ["k"] = key, ["s"] = name.Length > 255 ? name[..255] : name, ["why"] = reason, ["now"] = Now() });
+            $"INSERT INTO {t} (rule, recipient, dedupe_key, subject, body_text, body_html, status, attempts, skip_reason, rows_json, created_at) VALUES (@r, @to, @k, @s, '', NULL, 'skipped', 0, @why, @j, @now)",
+            new() { ["r"] = name, ["to"] = to, ["k"] = key, ["s"] = name.Length > 255 ? name[..255] : name, ["why"] = reason, ["j"] = System.Text.Json.JsonSerializer.Serialize(rows.Take(MaxRowsCap).ToList()), ["now"] = Now() });
     }
 
     /// <summary>
@@ -504,6 +504,12 @@ public sealed class Notifier
 
     private static Mail Render(string name, NotificationRule rule, List<Dictionary<string, object?>> rows, int total, int more, string ckey = "")
     {
+        if (rule.Render != null)
+        {
+            // Custom layout: the app builds subject + bodies from the (merged) rows itself.
+            var m = rule.Render(name, rows, total, more, ckey);
+            return new Mail(MimeMessage.CleanHeader(m.Subject), m.Text, m.Html);
+        }
         string Interp(string s) => s.Replace("{count}", total.ToString(CultureInfo.InvariantCulture)).Replace("{rule}", name).Replace("{coalesce}", ckey);
         var subject = MimeMessage.CleanHeader(Interp(total > 1 && rule.SubjectMany != null ? rule.SubjectMany : rule.Subject));
         var intro = Interp(rule.Intro);

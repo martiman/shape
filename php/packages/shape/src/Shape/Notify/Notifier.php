@@ -46,6 +46,7 @@ use ShapeRuntime\Core\Database;
  *   'coalesce_key'     => 'issue_key',    // result column; rows sharing its value merge into ONE pending mail per recipient
  *   'exclude_actor'    => 'updated_by',   // (true = `updated_by`) rows the recipient changed themselves are dropped
  *   'subject_many'     => '{count} changes on {coalesce}',   // subject when the mail holds more than one row
+ *   'render'           => fn(string $rule, array $rows, int $total, int $more, string $ckey): array => [...],   // own layout: ['subject','text','html']
  *   'push'             => true,           // no mask: the rule is fed by Notifier::push()
  *   'recipient_filter' => ['mask' => 'notify.allows', 'params' => ['kind' => 'comment']],   // run AS the recipient; no row = skipped
  * and on the notifications block: 'skip_log' => true records every skipped recipient with a reason code.
@@ -308,8 +309,8 @@ final class Notifier
         }
         $t = $this->db->quoteIdentifier($this->outbox());
         $this->db->exec(
-            "INSERT INTO {$t} (rule, recipient, dedupe_key, subject, body_text, body_html, status, attempts, skip_reason, created_at) VALUES (:r, :to, :k, :s, '', NULL, 'skipped', 0, :why, :now)",
-            ['r' => $name, 'to' => $to, 'k' => $key, 's' => mb_substr($name, 0, 255), 'why' => $reason, 'now' => $this->now()]
+            "INSERT INTO {$t} (rule, recipient, dedupe_key, subject, body_text, body_html, status, attempts, skip_reason, rows_json, created_at) VALUES (:r, :to, :k, :s, '', NULL, 'skipped', 0, :why, :j, :now)",
+            ['r' => $name, 'to' => $to, 'k' => $key, 's' => mb_substr($name, 0, 255), 'why' => $reason, 'j' => json_encode(array_slice($rows, 0, self::MAX_ROWS_CAP), JSON_UNESCAPED_UNICODE), 'now' => $this->now()]
         );
     }
 
@@ -635,6 +636,14 @@ final class Notifier
      */
     private function render(string $name, array $rule, array $rows, int $total, int $more, string $ckey = ''): array
     {
+        if (isset($rule['render']) && is_callable($rule['render'])) {
+            // Custom layout: the app builds subject + bodies from the (merged) rows itself.
+            $m = ($rule['render'])($name, $rows, $total, $more, $ckey);
+            if (!is_array($m) || !isset($m['subject'], $m['text'])) {
+                throw new \UnexpectedValueException("Rule '{$name}': 'render' must return ['subject' =>, 'text' =>, 'html' =>].");
+            }
+            return ['subject' => MimeMessage::cleanHeader((string)$m['subject']), 'text' => (string)$m['text'], 'html' => (string)($m['html'] ?? '')];
+        }
         $vars = ['count' => (string)$total, 'rule' => $name, 'coalesce' => $ckey];
         $tpl = $total > 1 && isset($rule['subject_many']) ? (string)$rule['subject_many'] : (string)($rule['subject'] ?? '{rule}: {count}');
         $subject = MimeMessage::cleanHeader(self::interpolate($tpl, $vars));

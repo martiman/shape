@@ -214,6 +214,10 @@ public sealed class NotificationsAdvancedTests : IDisposable
         Assert.Equal(new[] { "2 updates on T-1", "Comment on T-2" }, e.Select(o => o.Subject).ToArray());
         Assert.Contains("two", e[0].Text);
         n.Skip("evt", "bob@x.cz", "pref_off", new() { Row("T-1", 5, "") });
+        Assert.Contains("\"issue\":\"T-1\"", Convert.ToString(_db.Run("SELECT rows_json FROM notification_outbox WHERE status = 'skipped'", new()).Rows[0][0]));
+        var (own, _) = Make(new() { ["own"] = new NotificationRule { Push = true, RepeatDays = 0, Render = (r, rows, t, m, k) => ($"Own {t} for {k}", string.Join("+", rows.Select(x => x["x"])), "<b>x</b>") } });
+        own.Push("own", "alice@x.cz", new() { new() { ["x"] = "a" } }, "K");
+        Assert.Equal("Own 1 for K", Outbox("rule = 'own'")[0].Subject);
         Assert.Equal("pref_off", Outbox("rule = 'evt' AND status = 'skipped'")[0].SkipReason);
         n.Push("evt", "carl@x.cz", new() { Row("T-7", 7, "no wait") }, null, 0);   // per-call delay override
         Assert.Equal(Ts(_now), Outbox("rule = 'evt' AND recipient = 'carl@x.cz'")[0].SendAfter);

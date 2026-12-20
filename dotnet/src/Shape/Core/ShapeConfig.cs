@@ -247,6 +247,8 @@ public sealed class NotificationRule
     public string? SubjectMany { get; set; }
     /// <summary>Rule without a mask, fed by <c>Notifier.Push</c> from application code.</summary>
     public bool Push { get; set; }
+    /// <summary>Own layout: builds subject + bodies from the (merged) rows. Arguments: rule name, rows, total, more, coalesce value.</summary>
+    public Func<string, List<Dictionary<string, object?>>, int, int, string, (string Subject, string Text, string Html)>? Render { get; set; }
     /// <summary>Result column; rows sharing its value merge into ONE pending mail per recipient while the delay runs.</summary>
     public string? CoalesceKey { get; set; }
     /// <summary>Column holding who made the change (e.g. <c>updated_by</c>); rows the recipient changed themselves are dropped (<c>To.Users</c> only).</summary>
