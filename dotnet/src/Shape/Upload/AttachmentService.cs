@@ -52,7 +52,8 @@ public sealed class AttachmentService
             data[field] = long.TryParse(v, out var n) && v.All(char.IsDigit) ? n : v;
         }
 
-        AssertParents(cfg, data, authContext);
+        var parents = AssertParents(cfg, data, authContext);
+        AssertAccess("write", cfg, parents, authContext);
         return await Persist(name, cfg, data, () => _uploads.HandleAsync(name, files, authContext), authContext);
     }
 
@@ -72,14 +73,16 @@ public sealed class AttachmentService
         var data = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var field in cfg.Fields)
             if (fields.TryGetValue(field, out var v)) data[field] = v;
-        AssertParents(cfg, data, authContext);
+        var parents = AssertParents(cfg, data, authContext);
+        AssertAccess("write", cfg, parents, authContext);
         return await Persist(name, cfg, data,
             () => Task.FromResult(_uploads.StoreBytes(name, bytes, filename, authContext)), authContext);
     }
 
-    private void AssertParents(Resolved cfg, Dictionary<string, object?> data, Dictionary<string, object?> authContext)
+    private Dictionary<string, Dictionary<string, object?>> AssertParents(Resolved cfg, Dictionary<string, object?> data, Dictionary<string, object?> authContext)
     {
         // Authorise the parent BEFORE storing anything.
+        var rows = new Dictionary<string, Dictionary<string, object?>>(StringComparer.Ordinal);
         foreach (var (field, table) in cfg.Parents)
         {
             if (!data.TryGetValue(field, out var parentId) || parentId is null)
@@ -95,8 +98,27 @@ public sealed class AttachmentService
                         ["hint"] = $"Send '{field}' next to the file in the multipart body."
                     });
             }
-            AssertParentVisible(table, parentId, authContext);
+            rows[field] = AssertParentVisible(table, parentId, authContext);
         }
+        return rows;
+    }
+
+    private Dictionary<string, Dictionary<string, object?>> ParentsOfRow(Resolved cfg, Dictionary<string, object?> row, Dictionary<string, object?> authContext)
+    {
+        var rows = new Dictionary<string, Dictionary<string, object?>>(StringComparer.Ordinal);
+        foreach (var (field, table) in cfg.Parents)
+        {
+            var parent = row.TryGetValue(field, out var id) && id != null ? GetOne(table, id, authContext) : null;
+            rows[field] = parent ?? throw new ApiException("NOT_FOUND", "Attachment not found.", 404);   // parent not visible: same as missing
+        }
+        return rows;
+    }
+
+    private static void AssertAccess(string action, Resolved cfg, Dictionary<string, Dictionary<string, object?>> parents, Dictionary<string, object?> authContext)
+    {
+        if (cfg.Access == null || cfg.Access(action, parents, authContext)) return;
+        if (action == "read") throw new ApiException("NOT_FOUND", "Attachment not found.", 404);
+        throw new ApiException("AUTH_FORBIDDEN", action == "write" ? "You are not allowed to add attachments here." : "You are not allowed to delete this attachment.", 403);
     }
 
     private async Task<Dictionary<string, object?>> Persist(
@@ -159,6 +181,7 @@ public sealed class AttachmentService
         var cfg = Config(name);
         _uploads.Authorize(name, authContext);
         var row = FindRow(cfg.Table, id, authContext);
+        AssertAccess("read", cfg, ParentsOfRow(cfg, row, authContext), authContext);
         var stream = _uploads.StorageFor(name).Open(Convert.ToString(row["file_key"])!)
             ?? throw new ApiException("NOT_FOUND", "The attachment file is missing from storage.", 404);
         return new AttachmentFile(
@@ -175,6 +198,7 @@ public sealed class AttachmentService
         var cfg = Config(name);
         _uploads.Authorize(name, authContext);
         var row = FindRow(cfg.Table, id, authContext);
+        AssertAccess("delete", cfg, ParentsOfRow(cfg, row, authContext), authContext);
         var outcome = _executor.ExecuteMutations(
             new List<Dictionary<string, object?>>
             {
@@ -193,7 +217,8 @@ public sealed class AttachmentService
 
     // ── Internals ─────────────────────────────────────────────────────
 
-    private sealed record Resolved(string Table, List<string> Fields, Dictionary<string, string> Parents);
+    private sealed record Resolved(string Table, List<string> Fields, Dictionary<string, string> Parents,
+        Func<string, Dictionary<string, Dictionary<string, object?>>, Dictionary<string, object?>, bool>? Access);
 
     private Resolved Config(string name)
     {
@@ -213,25 +238,20 @@ public sealed class AttachmentService
         var fields = new List<string>(att.Fields);
         foreach (var field in att.Parents.Keys)
             if (!fields.Contains(field)) fields.Add(field);
-        return new Resolved(att.Table, fields, new Dictionary<string, string>(att.Parents));
+        return new Resolved(att.Table, fields, new Dictionary<string, string>(att.Parents), att.Access);
     }
 
     /// <summary>Read one attachment row through the table's scoped <c>.get</c> mask.</summary>
     private Dictionary<string, object?> FindRow(string table, object id, Dictionary<string, object?> authContext) =>
         GetOne(table, id, authContext) ?? throw new ApiException("NOT_FOUND", "Attachment not found.", 404);
 
-    private void AssertParentVisible(string table, object id, Dictionary<string, object?> authContext)
-    {
-        if (GetOne(table, id, authContext) == null)
-        {
-            throw new ApiException(
-                "NOT_FOUND",
-                $"The referenced {table} row was not found.",
-                404,
-                null,
-                new Dictionary<string, object?> { ["hint"] = "Either it does not exist or you are not allowed to see it." });
-        }
-    }
+    private Dictionary<string, object?> AssertParentVisible(string table, object id, Dictionary<string, object?> authContext) =>
+        GetOne(table, id, authContext) ?? throw new ApiException(
+            "NOT_FOUND",
+            $"The referenced {table} row was not found.",
+            404,
+            null,
+            new Dictionary<string, object?> { ["hint"] = "Either it does not exist or you are not allowed to see it." });
 
     private Dictionary<string, object?>? GetOne(string table, object id, Dictionary<string, object?> authContext)
     {

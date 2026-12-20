@@ -154,6 +154,35 @@ $svc->delete('case_files', (int)$a['id'], $u1);
 $svc->delete('case_files', (int)$a2['id'], $u1);
 Assert::count(0, glob($dir . '/*.pdf'));
 
+// ── parent access callback: "may attach / delete" stricter than "may see the parent" ──────────────────
+$db->exec("INSERT INTO cases (owner_id, title) VALUES (1, 'viewonly'), (1, 'hidden')", []);   // ids 3, 4
+$calls = [];
+$guarded = new AttachmentService(new UploadManager(['case_files' => [
+    'storage' => ['driver' => 'local', 'path' => $dir], 'roles' => ['user', 'admin'], 'max_size' => 1024 * 1024, 'mime_types' => ['application/pdf'],
+    'attachments' => ['table' => 'case_files', 'fields' => ['case_id'], 'parents' => ['case_id' => 'cases'],
+        'access' => static function (string $action, array $parents, array $auth) use (&$calls): bool {
+            $calls[] = $action . ':' . $parents['case_id']['title'];
+            return !(($parents['case_id']['title'] === 'viewonly' && $action !== 'read') || ($parents['case_id']['title'] === 'hidden' && $action === 'read'));
+        }],
+]]), $executor);
+$files = count(glob($dir . '/*.pdf') ?: []);
+Assert::same('AUTH_FORBIDDEN', $catch(fn() => $guarded->upload('case_files', $file('x.pdf', $pdf), ['case_id' => '3'], $u1)));   // visible, but read-only
+Assert::same($files, count(glob($dir . '/*.pdf') ?: []));                                                                     // nothing stored
+$ok = $guarded->upload('case_files', $file('x.pdf', $pdf), ['case_id' => '1'], $u1);                                           // allowed parent
+Assert::same(['write:viewonly', 'write:mine'], $calls);
+// rows that exist on a read-only / hidden parent (created without the callback)
+$ro = $svc->upload('case_files', $file('ro.pdf', $pdf), ['case_id' => '3'], $u1);
+$hid = $svc->upload('case_files', $file('hid.pdf', $pdf), ['case_id' => '4'], $u1);
+$o = $guarded->open('case_files', (int)$ro['id'], $u1);                                                                         // read is allowed
+fclose($o['stream']);
+Assert::same('AUTH_FORBIDDEN', $catch(fn() => $guarded->delete('case_files', (int)$ro['id'], $u1)));                          // delete is not
+Assert::same('NOT_FOUND', $catch(fn() => $guarded->open('case_files', (int)$hid['id'], $u1)));                                // refused read looks like a missing file
+Assert::same('NOT_FOUND', $catch(fn() => $guarded->upload('case_files', $file('x.pdf', $pdf), ['case_id' => '2'], $u1)));     // invisible parent still wins (callback not reached)
+$guarded->delete('case_files', (int)$ok['id'], $u1);
+$svc->delete('case_files', (int)$ro['id'], $u1);
+$svc->delete('case_files', (int)$hid['id'], $u1);
+Assert::count(0, glob($dir . '/*.pdf'));
+
 array_map('unlink', glob($dir . '/*') ?: []);
 @rmdir($dir);
 echo "OK\n";

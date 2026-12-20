@@ -22,7 +22,8 @@ use ShapeRuntime\Core\BatchExecutor;
  *       'attachments' => [
  *           'table'   => 'case_files',          // ordinary table, see below
  *           'fields'  => ['case_id'],           // form fields copied into the row
- *           'parents' => ['case_id' => 'cases'] // optional: caller must be able to read cases.get(case_id)
+ *           'parents' => ['case_id' => 'cases'], // optional: caller must be able to read cases.get(case_id)
+ *           'access'  => fn(string $action, array $parents, array $auth): bool => ...,   // optional, see below
  *       ],
  *   ],
  *
@@ -30,6 +31,12 @@ use ShapeRuntime\Core\BatchExecutor;
  *
  *   id, file_key VARCHAR(64), filename VARCHAR(255), mime_type VARCHAR(100),
  *   size_bytes BIGINT, sha256 CHAR(64), <fields…>
+ *
+ * Parent access check (`access`): the parent's own `.get` mask decides who may READ the parent. When "who may attach to /
+ * delete from it" is stricter (e.g. project role Member or higher, a viewer may only look), give `access` a callable
+ * `(string $action, array $parents, array $authContext): bool`: `$action` is `read` (download), `write` (upload) or `delete`,
+ * `$parents` maps each declared parent field to the parent row as the caller sees it. `false` = refused (403; for `read` 404,
+ * so the file's existence is not revealed). It runs after the parent was found visible and BEFORE anything is stored.
  *
  * Every database step goes through BatchExecutor, so scopes, tenancy, access
  * roles, validators and the audit log apply exactly as for a normal mutation.
@@ -72,7 +79,8 @@ final class AttachmentService
             $v = $form[$field];
             $data[$field] = is_string($v) && ctype_digit($v) ? (int)$v : $v;
         }
-        $this->assertParents($cfg, $data, $authContext);
+        $parents = $this->assertParents($cfg, $data, $authContext);
+        $this->assertAccess('write', $cfg, $parents, $authContext);
 
         return $this->persist($name, $cfg, $data, fn() => $this->uploads->handle($name, $files, $authContext), $authContext);
     }
@@ -90,7 +98,8 @@ final class AttachmentService
         $cfg = $this->config($name);
         $this->uploads->authorize($name, $authContext);
         $data = array_intersect_key($fields, array_flip($cfg['fields']));
-        $this->assertParents($cfg, $data, $authContext);
+        $parents = $this->assertParents($cfg, $data, $authContext);
+        $this->assertAccess('write', $cfg, $parents, $authContext);
         return $this->persist($name, $cfg, $data, fn() => $this->uploads->storeBytes($name, $bytes, $filename, $authContext), $authContext);
     }
 
@@ -145,6 +154,7 @@ final class AttachmentService
         $cfg = $this->config($name);
         $this->uploads->authorize($name, $authContext);
         $row = $this->findRow($cfg['table'], $id, $authContext);
+        $this->assertAccess('read', $cfg, $this->parentsOfRow($cfg, $row, $authContext), $authContext);
         $stream = $this->uploads->storageFor($name)->open((string)$row['file_key']);
         if ($stream === null) {
             throw new ApiException('NOT_FOUND', 'The attachment file is missing from storage.', 404);
@@ -168,6 +178,7 @@ final class AttachmentService
         $cfg = $this->config($name);
         $this->uploads->authorize($name, $authContext);
         $row = $this->findRow($cfg['table'], $id, $authContext);
+        $this->assertAccess('delete', $cfg, $this->parentsOfRow($cfg, $row, $authContext), $authContext);
         $res = $this->executor->executeMutations(
             [['ref' => 'attachment', 'table' => $cfg['table'], 'action' => 'delete', 'filter' => ['id' => $row['id']]]],
             $authContext,
@@ -180,7 +191,7 @@ final class AttachmentService
 
     // ── Internals ─────────────────────────────────────────────────────
 
-    /** @return array{table:string, fields:list<string>, parents:array<string,string>} */
+    /** @return array{table:string, fields:list<string>, parents:array<string,string>, access:?callable} */
     private function config(string $name): array
     {
         $entry = $this->uploads->entry($name);
@@ -206,7 +217,8 @@ final class AttachmentService
                 $fields[] = (string)$field;
             }
         }
-        return ['table' => $table, 'fields' => $fields, 'parents' => $parents];
+        $access = isset($att['access']) && is_callable($att['access']) ? $att['access'] : null;
+        return ['table' => $table, 'fields' => $fields, 'parents' => $parents, 'access' => $access];
     }
 
     /**
@@ -227,12 +239,14 @@ final class AttachmentService
     /**
      * Authorise the parent rows BEFORE storing anything.
      *
-     * @param array{table:string, fields:list<string>, parents:array<string,string>} $cfg
+     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable} $cfg
      * @param array<string, mixed> $data
      * @param array<string, mixed> $authContext
+     * @return array<string, array<string, mixed>> parent rows by form field
      */
-    private function assertParents(array $cfg, array $data, array $authContext): void
+    private function assertParents(array $cfg, array $data, array $authContext): array
     {
+        $rows = [];
         foreach ($cfg['parents'] as $field => $table) {
             if (!isset($data[$field])) {
                 throw new ApiException(
@@ -243,14 +257,54 @@ final class AttachmentService
                     ['expected' => ['form' => $field], 'hint' => "Send '{$field}' next to the file in the multipart body."]
                 );
             }
-            $this->assertParentVisible($table, $data[$field], $authContext);
+            $rows[$field] = $this->assertParentVisible($table, $data[$field], $authContext);
         }
+        return $rows;
     }
 
-    /** @param array<string, mixed> $authContext */
-    private function assertParentVisible(string $table, mixed $id, array $authContext): void
+    /**
+     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable} $cfg
+     * @param array<string, mixed> $row attachment row
+     * @param array<string, mixed> $authContext
+     * @return array<string, array<string, mixed>>
+     */
+    private function parentsOfRow(array $cfg, array $row, array $authContext): array
     {
-        if ($this->getOne($table, $id, $authContext) === null) {
+        $out = [];
+        foreach ($cfg['parents'] as $field => $table) {
+            $parent = isset($row[$field]) ? $this->getOne($table, $row[$field], $authContext) : null;
+            if ($parent === null) {
+                throw new ApiException('NOT_FOUND', 'Attachment not found.', 404);   // the parent is not visible: same as missing
+            }
+            $out[$field] = $parent;
+        }
+        return $out;
+    }
+
+    /**
+     * @param array{table:string, fields:list<string>, parents:array<string,string>, access:?callable} $cfg
+     * @param array<string, array<string, mixed>> $parents
+     * @param array<string, mixed> $authContext
+     */
+    private function assertAccess(string $action, array $cfg, array $parents, array $authContext): void
+    {
+        if ($cfg['access'] === null || ($cfg['access'])($action, $parents, $authContext) === true) {
+            return;
+        }
+        if ($action === 'read') {
+            throw new ApiException('NOT_FOUND', 'Attachment not found.', 404);
+        }
+        throw new ApiException('AUTH_FORBIDDEN', $action === 'write' ? 'You are not allowed to add attachments here.' : 'You are not allowed to delete this attachment.', 403);
+    }
+
+    /**
+     * @param array<string, mixed> $authContext
+     * @return array<string, mixed>
+     */
+    private function assertParentVisible(string $table, mixed $id, array $authContext): array
+    {
+        $row = $this->getOne($table, $id, $authContext);
+        if ($row === null) {
             throw new ApiException(
                 'NOT_FOUND',
                 "The referenced {$table} row was not found.",
@@ -259,6 +313,7 @@ final class AttachmentService
                 ['hint' => 'Either it does not exist or you are not allowed to see it.']
             );
         }
+        return $row;
     }
 
     /**

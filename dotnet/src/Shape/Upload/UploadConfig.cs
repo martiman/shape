@@ -44,6 +44,14 @@ public sealed class AttachmentsConfig
 
     /// <summary>Optional: form field → parent table. The caller must be able to read <c>&lt;table&gt;.get(id)</c> before anything is stored.</summary>
     public Dictionary<string, string> Parents { get; set; } = new();
+
+    /// <summary>
+    /// Optional parent access check for "may attach / delete" being stricter than "may see the parent" (e.g. a project role).
+    /// Arguments: action (<c>read</c> download, <c>write</c> upload, <c>delete</c>), the parent rows by form field as the caller sees them,
+    /// the auth context. <c>false</c> = refused (403; for <c>read</c> 404, so the file's existence is not revealed).
+    /// Runs after the parent was found visible and before anything is stored.
+    /// </summary>
+    public Func<string, Dictionary<string, Dictionary<string, object?>>, Dictionary<string, object?>, bool>? Access { get; set; }
 }
 
 public sealed class StorageConfig

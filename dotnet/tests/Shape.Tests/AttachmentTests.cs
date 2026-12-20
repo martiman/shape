@@ -46,6 +46,7 @@ public sealed class AttachmentTests : IDisposable
     private readonly string _dbFile = Path.Combine(Path.GetTempPath(), $"shape-att-{Guid.NewGuid():N}.db");
     private readonly Database _db;
     private readonly AttachmentService _svc;
+    private readonly BatchExecutor _executor;
     private readonly DocumentService _docs;
 
     private static readonly byte[] Pdf = Encoding.ASCII.GetBytes("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
@@ -70,7 +71,7 @@ public sealed class AttachmentTests : IDisposable
                 ["case_files"] = new() { "user", "admin" }
             }
         });
-        var executor = new BatchExecutor(_db, new MaskRegistry(config.Masks), new ValidatorRegistry(), null, Scopes);
+        var executor = _executor = new BatchExecutor(_db, new MaskRegistry(config.Masks), new ValidatorRegistry(), null, Scopes);
         var uploads = new UploadManager(new()
         {
             ["case_files"] = new UploadEntry
@@ -143,6 +144,45 @@ public sealed class AttachmentTests : IDisposable
     {
         try { await a(); } catch (ApiException e) { return e.ApiCode; }
         return "(none)";
+    }
+
+    [Fact]
+    public async Task Parent_access_callback_can_be_stricter_than_parent_visibility()
+    {
+        _db.Exec("INSERT INTO cases (owner_id, title) VALUES (1, 'viewonly'), (1, 'hidden')", new());   // ids 3, 4
+        var calls = new List<string>();
+        var guarded = new AttachmentService(new UploadManager(new()
+        {
+            ["case_files"] = new UploadEntry
+            {
+                Storage = new() { Driver = "local", Path = _dir }, Roles = new() { "user", "admin" }, MaxSize = 1024 * 1024, MimeTypes = new() { "application/pdf" },
+                Attachments = new AttachmentsConfig
+                {
+                    Table = "case_files", Fields = new() { "case_id" }, Parents = new() { ["case_id"] = "cases" },
+                    Access = (action, parents, auth) =>
+                    {
+                        var title = (string)parents["case_id"]["title"]!;
+                        calls.Add(action + ":" + title);
+                        return !((title == "viewonly" && action != "read") || (title == "hidden" && action == "read"));
+                    }
+                }
+            }
+        }), _executor);
+        var u1 = Ctx("user", 1);
+        Assert.Equal("AUTH_FORBIDDEN", await CodeAsync(() => guarded.UploadAsync("case_files", Files("x.pdf", Pdf), Form("3"), u1)));   // visible, read-only
+        Assert.Equal(0, StoredCount());                                                                                               // nothing stored
+        var ok = await guarded.UploadAsync("case_files", Files("x.pdf", Pdf), Form("1"), u1);
+        Assert.Equal(new[] { "write:viewonly", "write:mine" }, calls.ToArray());
+        var ro = await _svc.UploadAsync("case_files", Files("ro.pdf", Pdf), Form("3"), u1);
+        var hid = await _svc.UploadAsync("case_files", Files("hid.pdf", Pdf), Form("4"), u1);
+        guarded.Open("case_files", Convert.ToInt64(ro["id"]), u1).Stream.Dispose();                                                  // read allowed
+        Assert.Equal("AUTH_FORBIDDEN", Code(() => guarded.Delete("case_files", Convert.ToInt64(ro["id"]), u1)));                     // delete not
+        Assert.Equal("NOT_FOUND", Code(() => guarded.Open("case_files", Convert.ToInt64(hid["id"]), u1)));                           // refused read = missing
+        Assert.Equal("NOT_FOUND", await CodeAsync(() => guarded.UploadAsync("case_files", Files("x.pdf", Pdf), Form("2"), u1)));     // invisible parent wins
+        guarded.Delete("case_files", Convert.ToInt64(ok["id"]), u1);
+        _svc.Delete("case_files", Convert.ToInt64(ro["id"]), u1);
+        _svc.Delete("case_files", Convert.ToInt64(hid["id"]), u1);
+        Assert.Equal(0, StoredCount());
     }
 
     [Fact]
