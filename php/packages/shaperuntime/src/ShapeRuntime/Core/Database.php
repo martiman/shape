@@ -14,9 +14,19 @@ final class Database
     private string $driver;
     private ?string $schema = null;
 
-    /** @param array<string, mixed> $config */
-    public function __construct(array $config)
+    /**
+     * @param array<string, mixed> $config
+     * @param PDO|null $existing reuse a connection the application already holds (no new connection is opened; hostings
+     *                           often allow only a handful per account). $config may then be empty.
+     */
+    public function __construct(array $config, ?PDO $existing = null)
     {
+        if ($existing !== null) {
+            $existing->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            $this->pdo = $existing;
+            $this->driver = $existing->getAttribute(PDO::ATTR_DRIVER_NAME) ?: 'mysql';
+            return;
+        }
         $dsn = (string)($config['dsn'] ?? '');
         $user = (string)($config['user'] ?? '');
         $pass = (string)($config['pass'] ?? '');
