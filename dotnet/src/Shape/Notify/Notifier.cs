@@ -31,11 +31,13 @@ public sealed class Notifier
     private readonly string _usersTable;
     private readonly Func<long> _clock;
 
-    public sealed record RuleSummary(int Queued, int Skipped, List<string> Errors);
-    public sealed record EnqueueSummary(int Queued, int Skipped, Dictionary<string, RuleSummary> Rules);
+    /// <summary><c>Skipped</c> = de-duplicated mails, <c>Merged</c> = folded into a pending mail (coalescing), <c>Skips</c> = recipients left out by reason code.</summary>
+    public sealed record RuleSummary(int Queued, int Skipped, int Merged, Dictionary<string, int> Skips, List<string> Errors);
+    public sealed record EnqueueSummary(int Queued, int Skipped, int Merged, Dictionary<string, RuleSummary> Rules);
     public sealed record DeliverSummary(int Sent, int Failed, int Retry);
 
-    private sealed record Batch(string To, List<Dictionary<string, object?>> Rows, int Total, int More);
+    private sealed record Batch(string To, List<Dictionary<string, object?>> Rows, int Total, int More, string? Skip = null);
+    private sealed record Group(string To, List<Dictionary<string, object?>> Rows, int Total, int More, string CKey);
 
     public Notifier(Database db, BatchExecutor executor, LoginService login, IMailer mailer,
         NotificationsConfig cfg, string usersTable = "users", Func<long>? clock = null)
@@ -55,21 +57,32 @@ public sealed class Notifier
             throw new ArgumentException($"Unknown notification rule '{onlyRule}'. Known: {string.Join(", ", _cfg.Rules.Keys)}.");
 
         var rules = new Dictionary<string, RuleSummary>();
-        int queued = 0, skipped = 0;
+        int queued = 0, skipped = 0, merged = 0;
         foreach (var (name, rule) in _cfg.Rules)
         {
             if (onlyRule != null && name != onlyRule) continue;
-            int q = 0, sk = 0;
+            int q = 0, sk = 0, mg = 0;
+            var skips = new Dictionary<string, int>();
             var errors = new List<string>();
             try
             {
                 foreach (var batch in Batches(name, rule))
                 {
-                    var mail = Render(name, rule, batch.Rows, batch.Total, batch.More);
-                    var key = DedupeKey(name, batch.To, rule, batch.Rows);
-                    if (RecentlySent(name, batch.To, key, rule.RepeatDays)) { sk++; continue; }
-                    if (!dryRun) InsertOutbox(name, batch.To, key, mail);
-                    q++;
+                    if (batch.Skip != null)
+                    {
+                        skips[batch.Skip] = skips.GetValueOrDefault(batch.Skip) + 1;
+                        if (!dryRun) RecordSkip(name, batch.To, batch.Skip, rule, batch.Rows);
+                        continue;
+                    }
+                    foreach (var g in Groups(rule, batch))
+                    {
+                        switch (QueueGroup(name, rule, g, dryRun))
+                        {
+                            case "queued": q++; break;
+                            case "merged": mg++; break;
+                            default: sk++; break;
+                        }
+                    }
                 }
             }
             catch (Exception e)
@@ -77,11 +90,132 @@ public sealed class Notifier
                 // One broken rule (bad mask, unknown param) must not stop the others.
                 errors.Add(e is ApiException a ? a.ApiCode + ": " + a.Message : e.Message);
             }
-            rules[name] = new RuleSummary(q, sk, errors);
+            rules[name] = new RuleSummary(q, sk, mg, skips, errors);
             queued += q;
             skipped += sk;
+            merged += mg;
         }
-        return new EnqueueSummary(queued, skipped, rules);
+        return new EnqueueSummary(queued, skipped, merged, rules);
+    }
+
+    /// <summary>Split one recipient's rows into mails: one per distinct value of <c>CoalesceKey</c>, or a single one.</summary>
+    private static List<Group> Groups(NotificationRule rule, Batch batch)
+    {
+        if (string.IsNullOrEmpty(rule.CoalesceKey)) return new() { new Group(batch.To, batch.Rows, batch.Total, batch.More, "") };
+        var by = new Dictionary<string, List<Dictionary<string, object?>>>();
+        foreach (var row in batch.Rows)
+        {
+            var k = Cell(row.GetValueOrDefault(rule.CoalesceKey));
+            if (!by.TryGetValue(k, out var l)) by[k] = l = new();
+            l.Add(row);
+        }
+        return by.Select(kv => new Group(batch.To, kv.Value, kv.Value.Count, 0, kv.Key)).ToList();
+    }
+
+    /// <summary>Queue (or merge into a pending mail, or de-duplicate) one mail: "queued" | "merged" | "skipped".</summary>
+    private string QueueGroup(string name, NotificationRule rule, Group g, bool dryRun)
+    {
+        var delay = Math.Max(0, rule.DelaySeconds);
+        var extended = delay > 0 || !string.IsNullOrEmpty(rule.CoalesceKey);
+
+        if (extended)
+        {
+            var pending = FindPending(name, g.To, g.CKey);
+            if (pending != null)
+            {
+                // Same recipient + key still waiting: fold the new rows into that mail (the window is fixed by the first event).
+                var merged = MergeRows(pending.Value.Rows, g.Rows, rule.Key);
+                var changed = !SameRows(merged, pending.Value.Rows);
+                if (changed && !dryRun)
+                {
+                    var max = MaxRows(rule);
+                    var mail = Render(name, rule, merged.Take(max).ToList(), merged.Count, Math.Max(0, merged.Count - max), g.CKey);
+                    UpdatePending(pending.Value.Id, DedupeKey(name, g.To, rule, merged), mail, merged.Take(MaxRowsCap).ToList());
+                }
+                return "merged";
+            }
+        }
+
+        var m = Render(name, rule, g.Rows, g.Total, g.More, g.CKey);
+        var key = DedupeKey(name, g.To, rule, g.Rows);
+        if (RecentlySent(name, g.To, key, rule.RepeatDays)) return "skipped";
+        if (!dryRun) InsertOutbox(name, g.To, key, m, extended ? (_clock() + delay, g.CKey, g.Rows) : null);
+        return "queued";
+    }
+
+    private static int MaxRows(NotificationRule rule) => Math.Max(1, Math.Min(MaxRowsCap, rule.MaxRows));
+
+    private static List<Dictionary<string, object?>> MergeRows(List<Dictionary<string, object?>> old, List<Dictionary<string, object?>> add, string key)
+    {
+        var outRows = new List<Dictionary<string, object?>>();
+        var index = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var row in old.Concat(add))
+        {
+            var id = row.TryGetValue(key, out var v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture)! : Sha256(Json(row));
+            if (index.TryGetValue(id, out var at)) outRows[at] = row;   // newer data for the same item wins, position kept
+            else { index[id] = outRows.Count; outRows.Add(row); }
+        }
+        return outRows;
+    }
+
+    private static string Json(Dictionary<string, object?> row) => System.Text.Json.JsonSerializer.Serialize(row);
+
+    private static bool SameRows(List<Dictionary<string, object?>> a, List<Dictionary<string, object?>> b) =>
+        a.Count == b.Count && a.Zip(b).All(p => Json(p.First) == Json(p.Second));
+
+    private (long Id, List<Dictionary<string, object?>> Rows)? FindPending(string rule, string to, string ckey)
+    {
+        var t = _db.QuoteIdentifier(Outbox());
+        var res = _db.Run(
+            $"SELECT id, rows_json FROM {t} WHERE rule = @r AND recipient = @to AND coalesce_key = @k AND status = 'pending' AND attempts = 0 ORDER BY id DESC",
+            new() { ["r"] = rule, ["to"] = to, ["k"] = ckey });
+        if (res.Rows.Count == 0) return null;
+        var rows = new List<Dictionary<string, object?>>();
+        var json = Convert.ToString(res.Rows[0][1]);
+        if (!string.IsNullOrEmpty(json))
+        {
+            foreach (var el in System.Text.Json.JsonDocument.Parse(json).RootElement.EnumerateArray())
+            {
+                var o = new Dictionary<string, object?>(StringComparer.Ordinal);
+                foreach (var p in el.EnumerateObject()) o[p.Name] = FromJson(p.Value);
+                rows.Add(o);
+            }
+        }
+        return (Convert.ToInt64(res.Rows[0][0], CultureInfo.InvariantCulture), rows);
+    }
+
+    private static object? FromJson(System.Text.Json.JsonElement e) => e.ValueKind switch
+    {
+        System.Text.Json.JsonValueKind.Null => null,
+        System.Text.Json.JsonValueKind.True => true,
+        System.Text.Json.JsonValueKind.False => false,
+        System.Text.Json.JsonValueKind.Number => e.TryGetInt64(out var l) ? l : e.GetDouble(),
+        System.Text.Json.JsonValueKind.String => e.GetString(),
+        _ => e.GetRawText()
+    };
+
+    private void UpdatePending(long id, string dedupeKey, Mail mail, List<Dictionary<string, object?>> rows)
+    {
+        var t = _db.QuoteIdentifier(Outbox());
+        _db.Exec($"UPDATE {t} SET dedupe_key = @k, subject = @s, body_text = @t, body_html = @h, rows_json = @j WHERE id = @id",
+            new()
+            {
+                ["k"] = dedupeKey, ["s"] = mail.Subject.Length > 255 ? mail.Subject[..255] : mail.Subject,
+                ["t"] = mail.Text, ["h"] = mail.Html, ["j"] = System.Text.Json.JsonSerializer.Serialize(rows), ["id"] = id
+            });
+    }
+
+    /// <summary>Keep a trace of a recipient who was left out, once per <c>RepeatDays</c> per rule + recipient + reason + item set.</summary>
+    private void RecordSkip(string name, string to, string reason, NotificationRule rule, List<Dictionary<string, object?>> rows)
+    {
+        to = MimeMessage.CleanHeader(to);
+        if (to.Length > 190) to = to[..190];
+        var key = DedupeKey(name, to, rule, rows, reason);
+        if (RecentlySent(name, to, key, rule.RepeatDays)) return;
+        var t = _db.QuoteIdentifier(Outbox());
+        _db.Exec(
+            $"INSERT INTO {t} (rule, recipient, dedupe_key, subject, body_text, body_html, status, attempts, skip_reason, created_at) VALUES (@r, @to, @k, @s, '', NULL, 'skipped', 0, @why, @now)",
+            new() { ["r"] = name, ["to"] = to, ["k"] = key, ["s"] = name.Length > 255 ? name[..255] : name, ["why"] = reason, ["now"] = Now() });
     }
 
     /// <summary>
@@ -120,18 +254,25 @@ public sealed class Notifier
         return false;
     }
 
-    public DeliverSummary Deliver(bool dryRun = false, int limit = 100)
+    /// <summary>
+    /// Send pending outbox rows whose <c>send_after</c> has passed (rules with <c>DelaySeconds</c> hold their mail until then).
+    /// <paramref name="maxSeconds"/> stops early once that much wall time was spent; the rest stays pending.
+    /// </summary>
+    public DeliverSummary Deliver(bool dryRun = false, int limit = 100, double? maxSeconds = null)
     {
         int sent = 0, failed = 0, retry = 0;
         var maxAttempts = Math.Max(1, _cfg.MaxAttempts);
         var t = _db.QuoteIdentifier(Outbox());
+        var due = _cfg.UsesExtendedOutbox ? " AND (send_after IS NULL OR send_after <= @now)" : "";
+        var p = new Dictionary<string, object?> { ["max"] = maxAttempts };
+        if (due.Length > 0) p["now"] = Now();
         var res = _db.Run(
-            $"SELECT id, recipient, subject, body_text, body_html, attempts FROM {t} WHERE status = 'pending' AND attempts < @max ORDER BY id",
-            new() { ["max"] = maxAttempts });
+            $"SELECT id, recipient, subject, body_text, body_html, attempts FROM {t} WHERE status = 'pending' AND attempts < @max{due} ORDER BY id", p);
         var n = 0;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         foreach (var row in res.Rows)
         {
-            if (++n > limit) break;
+            if (++n > limit || (maxSeconds != null && sw.Elapsed.TotalSeconds >= maxSeconds)) break;
             var id = row[0];
             var attempts = Convert.ToInt32(row[5], CultureInfo.InvariantCulture);
             if (dryRun) { sent++; continue; }
@@ -167,12 +308,35 @@ public sealed class Notifier
 
         if (to.Users != null)
         {
-            foreach (var email in UserEmails(to.Users))
+            var actorCol = string.IsNullOrEmpty(rule.ExcludeActor) ? null : rule.ExcludeActor;
+            foreach (var (email, why) in UserEmails(to.Users))
             {
+                if (why != null)
+                {
+                    if (_cfg.SkipLog) yield return new Batch(email, new(), 0, 0, why);
+                    continue;
+                }
                 var ctx = _login.AuthContextForEmail(email);
                 if (ctx == null) continue;
                 var (rows, more) = RunMask(rule.Mask, rule.Params, ctx, maxRows);
-                if (rows.Count > 0) yield return new Batch(email, rows, rows.Count + more, more);
+                if (rows.Count == 0) continue;
+                if (rule.RecipientFilter != null && !PassesFilter(rule.RecipientFilter, ctx))
+                {
+                    yield return new Batch(email, rows, rows.Count, more, "filter");
+                    continue;
+                }
+                if (actorCol != null)
+                {
+                    var me = Convert.ToString(ctx.GetValueOrDefault("id"), CultureInfo.InvariantCulture) ?? "";
+                    var kept = rows.Where(r => !(r.TryGetValue(actorCol, out var v) && v != null && Convert.ToString(v, CultureInfo.InvariantCulture) == me)).ToList();
+                    if (kept.Count == 0)
+                    {
+                        yield return new Batch(email, rows, rows.Count, more, "actor");
+                        continue;
+                    }
+                    rows = kept;
+                }
+                yield return new Batch(email, rows, rows.Count + more, more);
             }
             yield break;
         }
@@ -223,9 +387,10 @@ public sealed class Notifier
         throw new ArgumentException($"Rule '{name}': 'To' must be one of Users / Column / Emails.");
     }
 
-    private List<string> UserEmails(UserRecipients cfg)
+    /// <summary>Recipients of a <c>To.Users</c> rule with the reason each is left out (null = mail them): inactive, opted_out, no_email.</summary>
+    private List<(string Email, string? Why)> UserEmails(UserRecipients cfg)
     {
-        var where = new List<string> { "is_active = 1" };
+        var where = new List<string> { "1 = 1" };
         var p = new Dictionary<string, object?>();
         if (cfg.Roles.Count > 0)
         {
@@ -233,14 +398,41 @@ public sealed class Notifier
             where.Add($"role IN ({string.Join(", ", names)})");
             for (var i = 0; i < cfg.Roles.Count; i++) p["role" + i] = cfg.Roles[i];
         }
+        var optSel = "1";
         if (!string.IsNullOrEmpty(cfg.OptoutColumn))
         {
             if (!Ident.IsMatch(cfg.OptoutColumn)) throw new ArgumentException($"Invalid OptoutColumn '{cfg.OptoutColumn}'.");
-            where.Add(_db.QuoteIdentifier(cfg.OptoutColumn) + " <> 0");   // a user who switched it off is skipped
+            optSel = _db.QuoteIdentifier(cfg.OptoutColumn);   // a user who switched it off is skipped
         }
         if (!Ident.IsMatch(_usersTable)) throw new ArgumentException($"Invalid users table '{_usersTable}'.");
-        var res = _db.Run($"SELECT email FROM {_db.QuoteIdentifier(_usersTable)} WHERE {string.Join(" AND ", where)} ORDER BY id", p);
-        return res.Rows.Select(r => (Convert.ToString(r[0]) ?? "").Trim()).Where(MimeMessage.IsEmail).ToList();
+        var res = _db.Run($"SELECT email, is_active, {optSel} FROM {_db.QuoteIdentifier(_usersTable)} WHERE {string.Join(" AND ", where)} ORDER BY id", p);
+        var list = new List<(string, string?)>();
+        foreach (var r in res.Rows)
+        {
+            var e = (Convert.ToString(r[0]) ?? "").Trim();
+            string? why = null;
+            if (Convert.ToInt32(r[1], CultureInfo.InvariantCulture) != 1) why = "inactive";
+            else if (r[2] != null && Convert.ToInt32(r[2], CultureInfo.InvariantCulture) == 0 || r[2] == null) why = "opted_out";
+            else if (!MimeMessage.IsEmail(e)) why = "no_email";
+            list.Add((e, why));
+        }
+        return list;
+    }
+
+    /// <summary><c>RecipientFilter</c>: a mask run AS the recipient; passes when it returns a row whose first column is truthy.</summary>
+    private bool PassesFilter(RecipientFilter f, Dictionary<string, object?> ctx)
+    {
+        if (string.IsNullOrEmpty(f.Mask)) throw new ArgumentException("'RecipientFilter' needs a 'Mask'.");
+        var (rows, _) = RunMask(f.Mask, f.Params, ctx, 1);
+        if (rows.Count == 0) return false;
+        var first = rows[0].Values.FirstOrDefault();
+        return first switch
+        {
+            null => false,
+            bool b => b,
+            string str => str != "" && str != "0",
+            _ => Convert.ToDouble(first, CultureInfo.InvariantCulture) != 0
+        };
     }
 
     private (List<Dictionary<string, object?>> Rows, int More) RunMask(
@@ -275,9 +467,9 @@ public sealed class Notifier
 
     private sealed record Mail(string Subject, string Text, string Html);
 
-    private static Mail Render(string name, NotificationRule rule, List<Dictionary<string, object?>> rows, int total, int more)
+    private static Mail Render(string name, NotificationRule rule, List<Dictionary<string, object?>> rows, int total, int more, string ckey = "")
     {
-        string Interp(string s) => s.Replace("{count}", total.ToString(CultureInfo.InvariantCulture)).Replace("{rule}", name);
+        string Interp(string s) => s.Replace("{count}", total.ToString(CultureInfo.InvariantCulture)).Replace("{rule}", name).Replace("{coalesce}", ckey);
         var subject = MimeMessage.CleanHeader(Interp(rule.Subject));
         var intro = Interp(rule.Intro);
         var outro = Interp(rule.Outro);
@@ -323,14 +515,14 @@ public sealed class Notifier
     /// Stable fingerprint of "this list to this person": the same items again within <c>RepeatDays</c> are not
     /// re-sent, a changed list (new or removed item) is.
     /// </summary>
-    private static string DedupeKey(string rule, string to, NotificationRule cfg, List<Dictionary<string, object?>> rows)
+    private static string DedupeKey(string rule, string to, NotificationRule cfg, List<Dictionary<string, object?>> rows, string reason = "")
     {
         var ids = rows
             .Select(r => r.TryGetValue(cfg.Key, out var v) && v != null
                 ? Convert.ToString(v, CultureInfo.InvariantCulture)!
                 : Sha256(System.Text.Json.JsonSerializer.Serialize(r)))
             .OrderBy(x => x, StringComparer.Ordinal);
-        return Sha256(rule + "|" + to.ToLowerInvariant() + "|" + string.Join(",", ids));
+        return Sha256(rule + "|" + to.ToLowerInvariant() + "|" + string.Join(",", ids) + (reason.Length > 0 ? "|" + reason : ""));
     }
 
     private bool RecentlySent(string rule, string to, string key, int repeatDays)
@@ -345,18 +537,29 @@ public sealed class Notifier
         return Convert.ToInt64(r.Rows[0][0], CultureInfo.InvariantCulture) > 0;
     }
 
-    private void InsertOutbox(string rule, string to, string key, Mail mail)
+    private void InsertOutbox(string rule, string to, string key, Mail mail, (long SendAfter, string CKey, List<Dictionary<string, object?>> Rows)? ext = null)
     {
         var t = _db.QuoteIdentifier(Outbox());
-        _db.Exec(
-            $"INSERT INTO {t} (rule, recipient, dedupe_key, subject, body_text, body_html, status, attempts, created_at) VALUES (@r, @to, @k, @s, @t, @h, 'pending', 0, @now)",
-            new()
-            {
-                ["r"] = rule, ["to"] = to, ["k"] = key,
-                ["s"] = mail.Subject.Length > 255 ? mail.Subject[..255] : mail.Subject,
-                ["t"] = mail.Text, ["h"] = mail.Html, ["now"] = Now()
-            });
+        var p = new Dictionary<string, object?>
+        {
+            ["r"] = rule, ["to"] = to, ["k"] = key,
+            ["s"] = mail.Subject.Length > 255 ? mail.Subject[..255] : mail.Subject,
+            ["t"] = mail.Text, ["h"] = mail.Html, ["now"] = Now()
+        };
+        if (ext == null)
+        {
+            _db.Exec($"INSERT INTO {t} (rule, recipient, dedupe_key, subject, body_text, body_html, status, attempts, created_at) VALUES (@r, @to, @k, @s, @t, @h, 'pending', 0, @now)", p);
+            return;
+        }
+        p["sa"] = FormatTime(ext.Value.SendAfter);
+        p["ck"] = ext.Value.CKey;
+        p["j"] = System.Text.Json.JsonSerializer.Serialize(ext.Value.Rows.Take(MaxRowsCap).ToList());
+        _db.Exec($"INSERT INTO {t} (rule, recipient, dedupe_key, subject, body_text, body_html, status, attempts, created_at, send_after, coalesce_key, rows_json) VALUES (@r, @to, @k, @s, @t, @h, 'pending', 0, @now, @sa, @ck, @j)", p);
     }
+
+    private static string Cell(object? v) => v == null ? "" : Convert.ToString(v, CultureInfo.InvariantCulture) ?? "";
+
+    private static string FormatTime(long unix) => DateTimeOffset.FromUnixTimeSeconds(unix).UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
 
     private string Outbox()
     {
