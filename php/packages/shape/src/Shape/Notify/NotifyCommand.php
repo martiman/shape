@@ -4,13 +4,6 @@ declare(strict_types=1);
 
 namespace Shape\Notify;
 
-use Shape\ShapeRouter;
-use ShapeRuntime\Auth\JwtIssuer;
-use ShapeRuntime\Auth\LoginService;
-use ShapeRuntime\Core\Database;
-use ShapeRuntime\Core\MaskRegistry;
-use ShapeRuntime\Core\ValidatorRegistry;
-
 /**
  * CLI entry point for e-mail notifications — run it from cron (shared hostings have it):
  *
@@ -44,24 +37,13 @@ final class NotifyCommand
         }
 
         try {
-            $db = new Database($config['db'] ?? []);
-            $auth = is_array($config['auth'] ?? null) ? $config['auth'] : [];
-            $executor = ShapeRouter::buildExecutor(
-                $config,
-                is_array($config['_shape'] ?? null) ? $config['_shape'] : [],
-                $db,
-                new MaskRegistry($config['masks'] ?? []),
-                new ValidatorRegistry($config['validators'] ?? [])
-            );
-            $login = new LoginService($config['db'] ?? [], $auth, new JwtIssuer($auth));
-            $mailer ??= self::mailerFromConfig(is_array($notify['transport'] ?? null) ? $notify['transport'] : ['driver' => 'log']);
-            $notifier = new Notifier($db, $executor, $login, $mailer, $notify, ['table' => $auth['users_table'] ?? 'users']);
+            $notifier = NotifyRunner::notifier($config, $mailer);
 
             $failed = false;
             if (!$opts['send-only']) {
                 $s = $notifier->enqueue($opts['rule'], $opts['dry-run']);
                 foreach ($s['rules'] as $name => $r) {
-                    $out(sprintf('%s: %d queued, %d skipped (already sent)', $name, $r['queued'], $r['skipped']));
+                    $out(sprintf('%s: %d queued, %d merged, %d skipped (already sent)%s', $name, $r['queued'], $r['merged'], $r['skipped'], $r['skips'] === [] ? '' : ', left out: ' . implode(', ', array_map(static fn($k, $v) => "{$k}={$v}", array_keys($r['skips']), $r['skips']))));
                     foreach ($r['errors'] as $e) {
                         $out("  ERROR {$name}: {$e}");
                         $failed = true;
@@ -90,7 +72,7 @@ final class NotifyCommand
         $fromName = (string)($t['from_name'] ?? '');
         return match ($driver) {
             'log' => new LogMailer(),
-            'mail' => new MailFunctionMailer($from, $fromName),
+            'mail' => new MailFunctionMailer($from, $fromName, isset($t['reply_to']) ? (string)$t['reply_to'] : null),
             'smtp' => new SmtpMailer(
                 (string)($t['host'] ?? ''),
                 (int)($t['port'] ?? 587),
@@ -100,7 +82,8 @@ final class NotifyCommand
                 $from,
                 $fromName,
                 (int)($t['timeout'] ?? 15),
-                ($t['verify_peer'] ?? true) !== false
+                ($t['verify_peer'] ?? true) !== false,
+                isset($t['reply_to']) ? (string)$t['reply_to'] : null
             ),
             default => throw new \InvalidArgumentException("Unknown notifications transport driver '{$driver}' (log, mail, smtp)."),
         };

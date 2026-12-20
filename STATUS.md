@@ -59,6 +59,9 @@ write, an error it must recover from, or a translation step it must perform?*
 | Rate limiting per role | 📋 | 📋 | Roadmap **G** |
 | Failed-login throttle (`auth.login_throttle`) | ✅ | ✅ | Per login + per IP sliding window, HTTP 429 `AUTH_RATE_LIMITED` + `Retry-After`; opt-in, own `login_attempts` table. See [AUTH.md](docs/shape/AUTH.md) |
 | Explicit SMTP TLS verification (chain, host name, SNI) | ✅ | ✅ | `verify_peer` opt-out for dev only; tested against a self-signed server |
+| E-mail notifications: delay + coalescing (`delay_seconds`, `coalesce_key`), skip reasons (`skipped` + `skip_reason`), `exclude_actor`, `recipient_filter` | ✅ | ✅ | Extended outbox columns, opt-in per rule; see [DB-FIRST.md](docs/shape/DB-FIRST.md) → *E-mail notifications* |
+| Programmatic feed of a notification rule (`Notifier::push` / `skip`, `push` rules, `subject_many`) | ✅ | ✅ | For apps with their own event capture; see DB-FIRST.md → *Feeding a rule from application code* |
+| Queue processing without cron (`NotifyRunner::runAfterResponse` + key-protected `cron` endpoint, lock, batch limits) | ✅ | ✅ | Same doc section → *Delivery without cron* |
 
 ### Access & scoping
 | Feature | PHP | .NET | Notes |

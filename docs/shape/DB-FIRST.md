@@ -1084,6 +1084,95 @@ There is no row-diffing to configure: the event only says "something changed, lo
 - **Cron still catches up.** The scheduled run evaluates event rules too, so a mail lost to a crash between commit and send is not lost for good.
 - **Scope.** Triggered by mutations that go through Shape (JSON API, uploads, archive); changes made behind its back do not fire anything — the cron run covers those.
 
+### Delayed and merged mails (`delay_seconds`, `coalesce_key`)
+
+Someone who works quickly should not get thirty mails. A rule may **hold** its mail for a while, and mails of the same kind to the same person are **merged** while they wait:
+
+```php
+'item_comment' => [
+    'on'            => ['table' => 'comments'],
+    'mask'          => 'comments.recentForMe',   // the mask returns the fresh rows (e.g. created in the last 10 minutes), run AS the recipient
+    'to'            => ['users' => ['roles' => ['user']]],
+    'key'           => 'id',
+    'repeat_days'   => 7,                        // the same item set is not mailed twice
+    'delay_seconds' => 120,                      // comments: wait 2 minutes ...
+    'coalesce_key'  => 'issue_key',              // ... and fold everything on one issue into ONE mail per person
+    'send'          => 'later',                  // do not send in the request; the runner / cron delivers once due
+    'subject'       => 'New comments on {coalesce}: {count}',
+    'columns'       => ['author', 'text'],
+],
+'item_status' => ['on' => ['table' => 'issues', 'actions' => ['update']], 'mask' => 'issues.statusChangesForMe',
+                  'to' => ['users' => ['roles' => ['user']]], 'delay_seconds' => 300, 'coalesce_key' => 'issue_key',   // status: 5 minutes
+                  'subject' => 'Status of {coalesce} changed', 'columns' => ['from_status', 'to_status']],
+```
+
+- The outbox row gets `send_after = created + delay_seconds`; `deliver` (CLI, after-response runner, cron) only sends rows that are due. Without `delay_seconds` nothing changes — mail goes out as before.
+- A rule's result is split by the `coalesce_key` column into one mail per value (per recipient). While that mail is still pending, new rows with the same value are **merged into it** (same item = newer data wins) instead of creating a second mail, and the mail body lists all of them. The window is fixed by the first event; it is **not** extended by later ones, so a mail is never held back indefinitely. Once sent, the next change opens a new window.
+- `{coalesce}` is available in `subject` / `intro` / `outro`; `{count}` is the number of merged rows.
+- Needs extra outbox columns (existing tables keep working until a rule uses these options):
+
+```sql
+ALTER TABLE notification_outbox
+  ADD COLUMN send_after   DATETIME     NULL,
+  ADD COLUMN coalesce_key VARCHAR(190) NULL,
+  ADD COLUMN rows_json    MEDIUMTEXT   NULL,
+  ADD COLUMN skip_reason  VARCHAR(64)  NULL;     -- status may now also be 'skipped'
+```
+
+### Feeding a rule from application code (`push`)
+
+Some apps already capture their own events (a comment is written, a ticket is assigned) and know exactly **who** to tell and **which row** describes the change; a mask cannot express "only what was not mailed yet". For that, declare a rule with `'push' => true` (no `mask`; it is skipped by the scheduled evaluation) and feed it:
+
+```php
+'rules' => ['comment' => ['push' => true, 'repeat_days' => 0, 'delay_seconds' => 120, 'coalesce_key' => 'issue',
+                          'subject' => 'New comment: {coalesce}', 'subject_many' => '{count} updates: {coalesce}',
+                          'columns' => ['author', 'text']]],
+
+$n = Shape\Notify\NotifyRunner::notifier($config);
+$n->push('comment', 'anna@example.com', [['issue' => 'T-1 Fix export', 'author' => 'Bob', 'text' => 'Done.']]);   // 'queued' | 'merged' | 'skipped'
+$n->skip('comment', 'carl@example.com', 'pref_off');                                                              // leaves a trace instead of silence
+```
+
+`push` reuses everything above (template, delay, merging into a pending mail of the same recipient + `coalesce_key` value, `repeat_days`, retries, transports); `subject_many` replaces `subject` when the mail holds more than one row; the optional 5th argument overrides `delay_seconds` for one call (a delay kept in the app's settings). `'render' => fn(string $rule, array $rows, int $total, int $more, string $key): array => ['subject' =>, 'text' =>, 'html' =>]` (.NET `Render`) replaces the table layout when you want your own mail (greeting, links, grouping); it is called again whenever more rows are merged into a pending mail. A skipped recipient keeps the rows it would have received (`rows_json`) for diagnosis. A `Notifier` built only for `push` needs no executor / login service (pass `null`). The transport accepts an optional `reply_to` address. `skip` records a reason code of your choice (extended outbox columns). .NET: `Notifier.Push(rule, to, rows)` / `Notifier.Skip(...)`, `NotificationRule.Push = true`, `SubjectMany`.
+
+### Who is left out, and why (`exclude_actor`, `recipient_filter`, skip reasons)
+
+"Why did I not get the mail?" has an answer in the outbox: a recipient who was **skipped** leaves a row with `status = 'skipped'` and a `skip_reason`.
+
+| Reason | When | Written |
+|---|---|---|
+| `actor` | `exclude_actor` is on and every row was changed by the recipient themself | always (needs the extended columns) |
+| `filter` | `recipient_filter` returned nothing / a falsy value | always |
+| `inactive`, `opted_out`, `no_email` | inactive user, `optout_column = 0`, address missing or invalid | only with `'skip_log' => true` on the `notifications` block (one row per recipient per `repeat_days`, so it cannot flood the table) |
+
+- `'exclude_actor' => 'updated_by'` (or `true` = `updated_by`; .NET `ExcludeActor = "updated_by"`): rows whose that column equals the recipient's user id are dropped — nobody is mailed about their own change. Take the column from your audit stamps (`updated_by`) or any column the mask exposes. `to: users` only.
+- `'recipient_filter' => ['mask' => 'prefs.allows', 'params' => ['kind' => 'comment']]` (.NET `RecipientFilter`): a mask run **as the recipient** (so scopes apply — a "my preferences" mask). The recipient is mailed only if it returns a row whose first column is truthy. This is how per-user, per-event preferences feed the rule without any code. `to: users` only.
+- The CLI prints the counters: `rule: 3 queued, 2 merged, 1 skipped (already sent), left out: actor=1, filter=2`.
+
+### Delivery without cron (hostings that have none)
+
+Shared hostings often have no (reliable) cron. Two entry points process the queue with no scheduler of your own, both guarded by an exclusive lock so overlapping requests never send a row twice, and both never throw:
+
+```php
+// 1) public/api.php — the very last line: reply first, then a small time-boxed batch
+Shape\ShapeApp::fromDatabase(...)->serve();
+Shape\Notify\NotifyRunner::runAfterResponse($config, ['limit' => 20, 'max_seconds' => 8]);
+// uses fastcgi_finish_request() when present, otherwise flushes the buffers; no-op without a `notifications` block
+
+// 2) public/cron.php — for an external "web cron" (any uptime monitor / scheduler that can call a URL every few minutes)
+$config = Shape\ShapeApp::fromDatabase(__DIR__ . '/../config/database.php');
+$r = Shape\Notify\NotifyRunner::cron($config, (string)getenv('NOTIFY_CRON_KEY'), $_GET['key'] ?? null);
+http_response_code($r['status']);
+header('Content-Type: text/plain');
+echo $r['body'];
+```
+
+`cron()` evaluates the time-based rules, then delivers (default up to 100 mails / 25 s). The key comes **from configuration** (empty key = endpoint disabled → 403), is compared in constant time, is never echoed or logged, and should be a long random string kept out of git (`config/env.local.php` on the server). Answers: `403` wrong/missing key, `409` another run holds the lock, `200 queued N, sent N, retry N, failed N`. Options for both: `limit`, `max_seconds`, `lock_file` (default: a file in the system temp dir derived from the database), `mailer`. Pending rows that miss a run simply wait for the next one.
+
+.NET: `NotifyRunner.RunAfterResponse(config, opts)` (ASP.NET: `Response.OnCompleted(() => NotifyRunner.RunAfterResponse(cfg))`) and `NotifyRunner.Cron(config, expectedKey, providedKey)` returning `(Status, Body)`; options in `NotifyRunner.ProcessOptions`.
+
+Deployment recipe for a host **without cron**: (1) event rules with `'send' => 'later'` or `delay_seconds` so requests never wait for SMTP, (2) `runAfterResponse` at the end of `api.php` (due mails go out with the next request), (3) optional: point a free uptime monitor at `cron.php?key=…` every 5 minutes so mails and digests still go out when nobody is using the app.
+
 **What it is not (yet):** no per-field conditions ("only when `status` changed to `done`" — express it in the mask), no unsubscribe link beyond `optout_column`, no reply handling, and no templates beyond the table layout.
 
 ## PDF documents

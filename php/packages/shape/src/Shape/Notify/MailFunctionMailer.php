@@ -13,12 +13,13 @@ final class MailFunctionMailer implements MailerInterface
     public function __construct(
         private readonly string $from,
         private readonly string $fromName = '',
+        private readonly ?string $replyTo = null,
     ) {
     }
 
     public function send(string $to, string $subject, string $text, ?string $html = null): void
     {
-        $m = MimeMessage::build($this->from, $this->fromName, $to, $subject, $text, $html);
+        $m = MimeMessage::build($this->from, $this->fromName, $to, $subject, $text, $html, $this->replyTo);
         $headers = $m['headers'];
         unset($headers['To'], $headers['Subject']);   // mail() adds both itself
         $lines = [];

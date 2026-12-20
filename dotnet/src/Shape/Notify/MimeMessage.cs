@@ -54,7 +54,7 @@ public static class MimeMessage
 
     /// <summary>Headers (in order) plus the encoded body.</summary>
     public static (List<KeyValuePair<string, string>> Headers, string Body) Build(
-        string from, string fromName, string to, string subject, string text, string? html)
+        string from, string fromName, string to, string subject, string text, string? html, string? replyTo = null)
     {
         from = AssertAddress(from);
         to = AssertAddress(to);
@@ -69,6 +69,8 @@ public static class MimeMessage
             new("MIME-Version", "1.0"),
             new("Auto-Submitted", "auto-generated"),
         };
+        if (!string.IsNullOrWhiteSpace(replyTo) && IsEmail(replyTo.Trim()) && replyTo.IndexOfAny(new[] { '\r', '\n', '<', '>', ',', ';', '"' }) < 0)
+            headers.Insert(4, new("Reply-To", replyTo.Trim()));
 
         if (html == null)
         {

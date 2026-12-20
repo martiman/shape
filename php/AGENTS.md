@@ -97,7 +97,8 @@ Shape already ships these; each is configuration, not code. Reaching for a hand-
 | Need | Built-in | Where it is documented |
 |---|---|---|
 | Brute-force protection on login | `auth.login_throttle` | `../docs/shape/AUTH.md` → *Login throttling* |
-| E-mail notifications (digests, event mails, outbox with dedupe/retry, SMTP/`mail()`/log transports) | `notifications` config + `Shape\Notify\NotifyCommand` | `../docs/shape/DB-FIRST.md` → *E-mail notifications* |
+| E-mail notifications (digests, event mails, outbox with dedupe/retry, delay + coalescing, skip reasons, actor exclusion, recipient filter; SMTP/`mail()`/log transports) | `notifications` config + `Shape\Notify\NotifyCommand` |
+| Notification queue on hosting without cron (after-response batch, key-protected `cron.php`, lock) | `Shape\Notify\NotifyRunner::runAfterResponse()` / `::cron()` | `../docs/shape/DB-FIRST.md` → *E-mail notifications* |
 | Files attached to rows, private download with row-level permissions | `uploads` + `attachments` config, `GET /api.php/files/<name>/<id>` | `../docs/shape/DB-FIRST.md` → *Private attachments* |
 | PDF documents (invoices, protocols, timesheets) from masks, Czech diacritics, identical PHP/.NET output | `documents` config, `POST /api.php/pdf/<name>` | `../docs/shape/DB-FIRST.md` → *PDF documents* |
 | Row-level / multi-tenant scoping | `scopes`, `tenancy` | `../docs/shape/MULTI-TENANCY-PLAN.md`, `../STATUS.md` |

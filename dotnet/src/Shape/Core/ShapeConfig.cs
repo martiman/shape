@@ -189,10 +189,15 @@ public sealed class NotificationsConfig
     public NotificationTransport Transport { get; set; } = new();
     public string OutboxTable { get; set; } = "notification_outbox";
     public int MaxAttempts { get; set; } = 3;
+    /// <summary>Record every skipped recipient in the outbox (status <c>skipped</c> + <c>skip_reason</c>). Needs the extended outbox columns.</summary>
+    public bool SkipLog { get; set; }
     public Dictionary<string, NotificationRule> Rules { get; set; } = new(StringComparer.Ordinal);
 
     /// <summary>Whether any rule reacts to events (so a change listener is wired).</summary>
     public bool HasEventRules => Rules.Values.Any(r => r.On != null);
+
+    /// <summary>Whether any rule needs the extended outbox columns (send_after, coalesce_key, rows_json, skip_reason).</summary>
+    public bool UsesExtendedOutbox => Rules.Values.Any(r => r.DelaySeconds > 0 || !string.IsNullOrEmpty(r.CoalesceKey));
 }
 
 public sealed class NotificationTransport
@@ -207,6 +212,8 @@ public sealed class NotificationTransport
     public string? Pass { get; set; }
     public string From { get; set; } = "";
     public string FromName { get; set; } = "";
+    /// <summary>Optional Reply-To address.</summary>
+    public string? ReplyTo { get; set; }
     public int TimeoutSeconds { get; set; } = 15;
     /// <summary>Verify the server certificate chain and host name (ssl/tls). Disable only for local development.</summary>
     public bool VerifyPeer { get; set; } = true;
@@ -234,6 +241,26 @@ public sealed class NotificationRule
     public NotificationTrigger? On { get; set; }
     /// <summary><c>now</c> (default): deliver right after the event; <c>later</c>: leave it pending for the next cron run.</summary>
     public string Send { get; set; } = "now";
+    /// <summary>Hold the mail this many seconds before it may be sent (0 = send at once).</summary>
+    public int DelaySeconds { get; set; }
+    /// <summary>Subject used when the mail holds more than one row (null = <see cref="Subject"/>).</summary>
+    public string? SubjectMany { get; set; }
+    /// <summary>Rule without a mask, fed by <c>Notifier.Push</c> from application code.</summary>
+    public bool Push { get; set; }
+    /// <summary>Own layout: builds subject + bodies from the (merged) rows. Arguments: rule name, rows, total, more, coalesce value.</summary>
+    public Func<string, List<Dictionary<string, object?>>, int, int, string, (string Subject, string Text, string Html)>? Render { get; set; }
+    /// <summary>Result column; rows sharing its value merge into ONE pending mail per recipient while the delay runs.</summary>
+    public string? CoalesceKey { get; set; }
+    /// <summary>Column holding who made the change (e.g. <c>updated_by</c>); rows the recipient changed themselves are dropped (<c>To.Users</c> only).</summary>
+    public string? ExcludeActor { get; set; }
+    /// <summary>A mask run AS the recipient; the recipient is skipped (reason <c>filter</c>) unless it returns a truthy row.</summary>
+    public RecipientFilter? RecipientFilter { get; set; }
+}
+
+public sealed class RecipientFilter
+{
+    public string Mask { get; set; } = "";
+    public Dictionary<string, object?> Params { get; set; } = new();
 }
 
 /// <summary>Which committed changes trigger a rule. Empty <see cref="Actions"/> = any of insert/update/delete.</summary>
