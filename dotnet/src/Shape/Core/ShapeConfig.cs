@@ -208,6 +208,8 @@ public sealed class NotificationTransport
     public string From { get; set; } = "";
     public string FromName { get; set; } = "";
     public int TimeoutSeconds { get; set; } = 15;
+    /// <summary>Verify the server certificate chain and host name (ssl/tls). Disable only for local development.</summary>
+    public bool VerifyPeer { get; set; } = true;
 }
 
 /// <summary>One notification rule: run a mask, mail the rows (see <c>Notifier</c>).</summary>

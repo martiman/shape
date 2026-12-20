@@ -80,12 +80,30 @@ These are framework conventions, not configurable defaults. Working with the gra
 | Table `audit_log` (with the conventional schema) | Tier-1 audit trail: every successful insert/update/delete appends a row recording actor, table, row_id, action, and changed column names. Detected at boot. Joins the secret-table baseline automatically. Built-in admin masks: `audit_log_adminList`, `audit_log_byActor`, `audit_log_byTable`, `audit_log_byTarget`. Opt out with `'audit' => false`. |
 | `relations` block on insert mutations | Bulk nested create: `{ table: 'orders', action: 'insert', data: {...}, relations: { items: [...] } }` walks the FK chain and inserts parent + children in one transaction. Framework auto-detects FK columns from the schema. Nests recursively (orders → items → item_options). Atomic by default. Each child inherits audit-columns / audit-log / role-checks. Disambiguate ambiguous FKs with `relations: { "<table>.<fk_column>": [...] }`. |
 | `uploads` config namespace | File uploads via dedicated route: `POST /api.php/upload/<name>` with `multipart/form-data` and a single `file` field. Per-endpoint config sets `roles`, `max_size`, `mime_types`, `storage` (driver `local` ships v1; S3/GCS/R2 via `StorageInterface`). Returns `{id, filename, size, mime_type, url}`; mime is detected from file content via `finfo`, not the client header. Endpoints surface in `?manifest` under `uploads`. Chain a normal mutation to link the URL into a domain row. |
+| `auth.login_throttle` config | Opt-in failed-login throttle (per login + per IP, HTTP 429 + `Retry-After`); needs a `login_attempts` table. Turn it on for every public deployment. Deep doc: `AUTH.md` → *Login throttling*. |
 | Tables `users`, `refresh_tokens` | **Never** auto-CRUDed (secret-table baseline). Extend via `'secret_tables' => [...]` |
 | `'admin_masks' => true` | Generates `<secret>.adminList` / `.adminGet` with sensitive columns (`password*`, `*_hash`, `*_secret`, etc.) stripped |
 | `NOT NULL VARCHAR(N)` columns | Auto `notEmpty` + `maxLen:N` validators (override with explicit `validate` config) |
 | FK columns | Auto-generate `<table>.by<FieldName>` filter mask |
 | Mask roles | Empty role list = nobody can call. Authorization is per-mask |
 | Auto `.list` / `by<FK>` masks ship a `defaultLimit` (default 100) | Framework wraps the mask SQL with `LIMIT N` at the SQL layer — `?$top` overrides; `?$skip` works the same way; `?$count=true` runs a separate `SELECT COUNT(*)` so `total_count` is unbounded. `?$orderby=…` falls back to in-memory and respects an explicit `?$top`. Hard ceiling: `MAX_TOP=200` per request. Override via top-level config `'default_list_limit' => N` (0 disables). |
+
+---
+
+## 3a. Built-in modules — check here BEFORE writing your own
+
+Shape already ships these; each is configuration, not code. Reaching for a hand-written implementation first is the most common (and most expensive) mistake.
+
+| Need | Built-in | Where it is documented |
+|---|---|---|
+| Brute-force protection on login | `auth.login_throttle` | `../docs/shape/AUTH.md` → *Login throttling* |
+| E-mail notifications (digests, event mails, outbox with dedupe/retry, SMTP/`mail()`/log transports) | `notifications` config + `Shape\Notify\NotifyCommand` | `../docs/shape/DB-FIRST.md` → *E-mail notifications* |
+| Files attached to rows, private download with row-level permissions | `uploads` + `attachments` config, `GET /api.php/files/<name>/<id>` | `../docs/shape/DB-FIRST.md` → *Private attachments* |
+| PDF documents (invoices, protocols, timesheets) from masks, Czech diacritics, identical PHP/.NET output | `documents` config, `POST /api.php/pdf/<name>` | `../docs/shape/DB-FIRST.md` → *PDF documents* |
+| Row-level / multi-tenant scoping | `scopes`, `tenancy` | `../docs/shape/MULTI-TENANCY-PLAN.md`, `../STATUS.md` |
+| Audit trail with old/new values | `audit_log` table, `audit_diff` | `../docs/shape/DB-FIRST.md` |
+
+The authoritative list of what exists (and what does not) is the matrix in `../STATUS.md`: read it before proposing a new feature, and **update it in the same commit as the feature**.
 
 ---
 
@@ -228,7 +246,7 @@ Instrumented error sites: missing required param, unknown param, type mismatch, 
 | MCP server (transports, resources, auth flow) | `../docs/shape/MCP.md` |
 | Manifest shape, error envelope, LLM tool format | `../docs/shape/MANIFEST-API.md` |
 | Architectural case for the framework | `../docs/shape/WHY-SHAPE.md` |
-| Implementation status (PHP + .NET) & roadmap | `../STATUS.md` |
+| Implementation status (PHP + .NET) & roadmap — also the feature index | `../STATUS.md` |
 
 This file is the canonical entry point. Read it first; reach into the deep docs only when you need detail. If this file disagrees with a deep doc, the deep doc is authoritative — but file an issue, because they should never disagree.
 

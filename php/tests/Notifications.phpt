@@ -171,6 +171,29 @@ Assert::match('#Subject: =\?UTF-8\?B\?#', $log);
 Assert::contains('multipart/alternative', $log);
 @unlink($captured);
 
+// ── SMTP over TLS: certificates are verified by default; only an explicit opt-out accepts self-signed ──
+$tlsRun = static function (bool $verify): array {
+    $proc = proc_open([PHP_BINARY, __DIR__ . '/support/fake-smtp-tls.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    Assert::true(is_resource($proc));
+    $port = (int)trim((string)fgets($pipes[1]));
+    $err = null;
+    try {
+        (new SmtpMailer('127.0.0.1', $port, 'ssl', null, null, 'noreply@x.cz', 'Shape', 5, $verify))->send('a@x.cz', 'Hi', 'text');
+    } catch (\Throwable $e) {
+        $err = $e->getMessage();
+    }
+    $handshake = trim((string)fgets($pipes[1]));
+    proc_terminate($proc);
+    proc_close($proc);
+    return [$err, $handshake];
+};
+[$err] = $tlsRun(true);
+Assert::notNull($err, 'self-signed certificate must be rejected by default');
+Assert::contains('SMTP connect', (string)$err);
+[$err, $hs] = $tlsRun(false);
+Assert::null($err, 'explicit verify_peer=false accepts the self-signed certificate');
+Assert::same('HANDSHAKE_OK', $hs);
+
 // ── event rules: evaluated right after a committed mutation, mailed immediately ─────────────────────
 $evMasks = $masks + ['contracts' => ['sql' => 'SELECT id, owner_id, title, end_date FROM contracts', 'params' => [], 'roles' => ['admin', 'user'], 'writable' => true, 'description' => 'x']];
 $evExec = new BatchExecutor($db, new MaskRegistry($evMasks), new ValidatorRegistry([]));

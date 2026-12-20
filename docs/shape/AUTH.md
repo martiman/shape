@@ -43,6 +43,7 @@ This is what every Shape app gets out of the box. No additional configuration be
     'access_token_ttl'    => 3600,        // seconds
     'refresh_token_ttl'   => 2592000,     // seconds (30 days)
     'password_min_length' => 8,
+    'login_throttle'      => ['enabled' => true],   // failed-login throttling, see "Login throttling" below (default: off)
     'login_format' => 'email',          // 'email' (default) | 'any': what admin create-user / change-password accept as login name (e.g. "jan.novak")
     'users_table'         => 'users',
     'refresh_tokens_table' => 'refresh_tokens',
@@ -63,6 +64,41 @@ JWT_REFRESH_TTL = 2592000
 This setup is sufficient for any app where users sign in directly to Shape with their own credentials.
 
 ---
+
+
+### Login throttling (`auth.login_throttle`)
+
+Off by default. When enabled, failed `auth.token` attempts are counted per login name **and** per client IP inside a sliding window; once a limit is reached `auth.token` answers **HTTP 429** `AUTH_RATE_LIMITED` with a `Retry-After` header (and `retry_after` seconds in the error body) — even for the correct password, and identically for existing and unknown logins (no account enumeration). A successful login clears that login's counter. Identical in PHP and .NET.
+
+```php
+'auth' => [
+    'login_throttle' => [
+        'enabled'         => true,
+        'window_seconds'  => 900,            // sliding window (min 60)
+        'max_per_login'   => 8,              // failures per login name (case-insensitive) per window
+        'max_per_ip'      => 40,             // failures per client IP per window (keep > max_per_login: offices share an IP)
+        'table'           => 'login_attempts',
+        'trusted_proxies' => [],             // X-Forwarded-For is trusted ONLY when REMOTE_ADDR is listed here
+    ],
+],
+```
+
+.NET: `AuthConfig.LoginThrottle` (`Enabled`, `WindowSeconds`, `MaxPerLogin`, `MaxPerIp`, `Table`, `TrustedProxies`) or the same keys in JSON config (`auth.loginThrottle`).
+
+Required table (create it yourself — Shape never creates tables):
+
+```sql
+CREATE TABLE login_attempts (
+  id         BIGINT AUTO_INCREMENT PRIMARY KEY,   -- INTEGER PRIMARY KEY AUTOINCREMENT on SQLite
+  login_key  VARCHAR(190) NOT NULL,               -- lower-cased login name
+  ip         VARCHAR(45)  NOT NULL,
+  created_at INT NOT NULL                         -- unix seconds
+);
+CREATE INDEX ix_login_attempts_login ON login_attempts (login_key, created_at);
+CREATE INDEX ix_login_attempts_ip    ON login_attempts (ip, created_at);
+```
+
+Old rows are deleted on every recorded failure. With throttling enabled but the table missing, login fails loudly with `AUTH_CONFIG_ERROR` instead of silently running unprotected. Behind a reverse proxy list the proxy in `trusted_proxies`, otherwise every client shares the proxy's IP and `max_per_ip` will lock everyone out.
 
 ## Optional — OIDC / JWKS for external identity providers
 

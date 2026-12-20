@@ -59,9 +59,97 @@ public sealed class LoginService
             });
     }
 
-    public Dictionary<string, object?> Login(Dictionary<string, object?> payload)
+    public Dictionary<string, object?> Login(
+        Dictionary<string, object?> payload,
+        string? remoteAddr = null,
+        string? forwardedFor = null)
     {
         EnsureLocalLoginEnabled();
+
+        var throttle = _authConfig.LoginThrottle;
+        if (throttle is not { Enabled: true })
+            return LoginUnthrottled(payload);
+
+        var loginKey = (GetString(payload, "email")?.Trim() ?? "").ToLowerInvariant();
+        if (loginKey.Length > 190) loginKey = loginKey[..190];
+        var ip = ThrottleClientIp(throttle, remoteAddr, forwardedFor);
+        var table = SafeTable(throttle.Table);
+        var window = Math.Max(60, throttle.WindowSeconds);
+
+        using (var tdb = new Database(_dbConfig))
+        {
+            AssertNotThrottled(tdb, table, window, Math.Max(1, throttle.MaxPerLogin), Math.Max(1, throttle.MaxPerIp), loginKey, ip);
+            try
+            {
+                var result = LoginUnthrottled(payload);
+                try { tdb.Exec($"DELETE FROM {table} WHERE login_key = @l", new() { ["l"] = loginKey }); } catch (ApiException) { }
+                return result;
+            }
+            catch (ApiException e) when (e.ApiCode == "AUTH_INVALID_CREDENTIALS")
+            {
+                try
+                {
+                    var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    tdb.Exec($"DELETE FROM {table} WHERE created_at <= @c", new() { ["c"] = now - window });
+                    tdb.Exec($"INSERT INTO {table} (login_key, ip, created_at) VALUES (@l, @i, @t)",
+                        new() { ["l"] = loginKey, ["i"] = ip, ["t"] = now });
+                }
+                catch (ApiException) { /* bookkeeping must never hide the real 401 */ }
+                throw;
+            }
+        }
+    }
+
+    private static string SafeTable(string table)
+    {
+        if (!Regex.IsMatch(table, "^[A-Za-z_][A-Za-z0-9_]*$"))
+            throw new ApiException("AUTH_CONFIG_ERROR", "Invalid table name.", 500);
+        return table;
+    }
+
+    private static string ThrottleClientIp(LoginThrottleConfig cfg, string? remote, string? xff)
+    {
+        remote ??= "";
+        if (remote.Length > 0 && cfg.TrustedProxies.Contains(remote) && !string.IsNullOrWhiteSpace(xff))
+        {
+            foreach (var part in xff.Split(',').Select(x => x.Trim()).Reverse())
+                if (part.Length > 0 && !cfg.TrustedProxies.Contains(part) && System.Net.IPAddress.TryParse(part, out _))
+                    return part;
+        }
+        var ip = remote.Length > 0 ? remote : "unknown";
+        return ip.Length > 45 ? ip[..45] : ip;
+    }
+
+    private static void AssertNotThrottled(Database db, string table, int window, int maxLogin, int maxIp, string loginKey, string ip)
+    {
+        var since = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - window;
+        foreach (var (col, val, max) in new[] { ("login_key", loginKey, maxLogin), ("ip", ip, maxIp) })
+        {
+            QueryResult r;
+            try
+            {
+                r = db.Run($"SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM {table} WHERE {col} = @v AND created_at > @s",
+                    new() { ["v"] = val, ["s"] = since });
+            }
+            catch (ApiException)
+            {
+                throw new ApiException("AUTH_CONFIG_ERROR", $"Login throttling is enabled but table '{table}' is not usable.", 500);
+            }
+            var n = r.Rows.Count > 0 && r.Rows[0][0] != null ? Convert.ToInt64(r.Rows[0][0]) : 0;
+            if (n < max) continue;
+            var oldest = r.Rows[0][1] != null ? Convert.ToInt64(r.Rows[0][1]) : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var retry = (int)Math.Max(1, oldest + window - DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            throw new ApiException(
+                "AUTH_RATE_LIMITED",
+                "Too many failed login attempts. Try again later.",
+                429,
+                null,
+                new Dictionary<string, object?> { ["retry_after"] = retry, ["hint"] = $"Wait {retry} seconds before trying again." });
+        }
+    }
+
+    private Dictionary<string, object?> LoginUnthrottled(Dictionary<string, object?> payload)
+    {
 
         var email = GetString(payload, "email")?.Trim() ?? "";
         var password = GetString(payload, "password") ?? "";
