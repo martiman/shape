@@ -21,6 +21,10 @@ The machine-readable source of truth is [`modules.json`](../../modules.json); th
 
 The rules are enforced: `php/tests/Modules.phpt` (PHP, token based: comments and strings are ignored) and `ModulesTests` (.NET, `using` directives) fail when a module references anything outside its allowance, or when `modules.json` drifts from the source tree. Run them with the rest of the tests; `php php/scripts/check-modules.php` prints the violations.
 
+## Vendoring only what an app uses
+
+Apps copy the library into `lib/shape` with `bin/sync-shape.sh` (canonical copy: `php/scripts/sync-shape.sh`). The core is always copied; modules are selected with `SHAPE_MODULES=notify,upload` or a `.shape-modules` file next to `bin/` (comments with `#`; nothing selected = all). A module whose `requires` are not selected is refused, unknown names too. `lib/shape/.shape-modules` records what was copied. Core features that look for a module only act when its config block is present, so an app without Pdf simply has no `documents`. Covered by `php/tests/SyncShape.phpt`.
+
 ## Adding a module
 
 1. Create `Shape\<Name>` / `Shape.<Name>` (own directory in both stacks) and add the entry to `modules.json` (`php`, `dotnet`, `config`, `requires`, `docs`).
